@@ -2447,7 +2447,12 @@ def evaluate_security(c: dict, cfg: dict) -> dict:
                 rejects.append(f"insider network holds {fnum(ins_pct):.1f}% > {fnum(ins_max):g}%")
             warn_risks = [r["name"] for r in rug.get("risks", []) if (r.get("level") or "").lower() == "warn"]
             if warn_risks:
-                (rejects if s.get("rugcheck_reject_warn_risks") else warns).append("rugcheck warn: " + ", ".join(warn_risks))
+                # Soft RugCheck warnings (e.g. mutable metadata) are not hard rugs.
+                # When rugcheck_reject_warn_risks is false they stay in warnings and only apply a modest score penalty.
+                if s.get("rugcheck_reject_warn_risks"):
+                    rejects.append("rugcheck warn: " + ", ".join(warn_risks))
+                else:
+                    warns.append("rugcheck warn: " + ", ".join(warn_risks))
     if s["holder_check_enabled"]:
         if holders.get("available"):
             t10, t1 = holders.get("top10_holder_pct"), holders.get("top_holder_pct")
@@ -2467,6 +2472,10 @@ def evaluate_security(c: dict, cfg: dict) -> dict:
             rejects.append(f"bubblemaps bundles {bp:.1f}% > {s['bubblemaps_max_bundles_pct']:g}%")
         if bs is not None:
             adj = round((fnum(bs) - 50.0) * s["bubblemaps_score_weight"], 2)
+    # Modest penalty for soft RugCheck warnings that were kept out of rejects.
+    if (s["rugcheck_enabled"] and not s.get("rugcheck_reject_warn_risks")
+            and any(str(w).startswith("rugcheck warn:") for w in warns)):
+        adj = round(adj - 1.5, 2)
 
     return {
         "checked_at": now_iso(),

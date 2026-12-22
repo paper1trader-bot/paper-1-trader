@@ -62,8 +62,16 @@ while not stopping:
         try:
             with open(os.path.join(BASE_DIR, "state.json"), "r", encoding="utf-8") as f:
                 st = json.load(f)
+            cash = float(st.get("cash_usd", 0) or 0)
+            slip = float(cfg.get("simulated_fee_slippage_pct", 1.0) or 1.0) / 100.0
+            equity = cash
+            for pos in st.get("open_positions") or []:
+                try:
+                    equity += float(pos.get("qty") or 0) * float(pos.get("last_price") or 0) * (1.0 - slip)
+                except (TypeError, ValueError):
+                    continue
             print(
-                f"[run_paper1] alive | cash=${st.get('cash_usd', 0):.2f} | open={len(st.get('open_positions', []))} | ticks={st.get('ticks', 0)}",
+                f"[run_paper1] alive | cash=${cash:.2f} | equity=${equity:.2f} | open={len(st.get('open_positions', []))} | ticks={st.get('tick_count', 0)}",
                 flush=True,
             )
         except Exception as e:

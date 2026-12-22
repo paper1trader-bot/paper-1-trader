@@ -1,106 +1,7 @@
 {
   "starting_balance_usd": 100.0,
-  "cash_usd": 84.27400670529839,
-  "open_positions": [
-    {
-      "id": 12,
-      "chain": "solana",
-      "symbol": "Rings",
-      "token_address": "65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring",
-      "pair_address": "8fSUYVnTy4r5fZUksjzKexLq2Tx96K3UPdYRvW5XWJ9t",
-      "url": "https://dexscreener.com/solana/8fsuyvnty4r5fzuksjzkexlq2tx96k3updyrvw5xwj9t",
-      "opened_at": "2026-12-21T18:52:00-05:00",
-      "cost_usd": 9.45,
-      "conviction_tier": "standard",
-      "conviction_reasons": [
-        "baseline size",
-        "high: score 30.66 < 36",
-        "high: LP locked 74.7% < 75%"
-      ],
-      "market_price_at_entry": 0.004735,
-      "entry_fill_price": 0.0047823499999999994,
-      "qty": 1976.0159754095791,
-      "peak_price": 0.004735,
-      "last_price": 0.004438,
-      "last_price_at": "2026-12-21T20:04:16-05:00",
-      "trailing_active": false,
-      "entry_snapshot": {
-        "liquidity_usd": 216018.95,
-        "volume_1h_usd": 27216.89,
-        "volume_24h_usd": 454098.62,
-        "price_change_1h_pct": 7.97,
-        "price_change_24h_pct": 98.55,
-        "buy_sell_ratio_1h": 1.5046728971962617,
-        "score": 30.66,
-        "pair_age_hours": 988.7134832100423,
-        "early_bonus": 6.0,
-        "price_change_5m_pct": 0.11,
-        "buy_sell_ratio_5m": 5.0,
-        "market_cap": 4511550.0
-      },
-      "links": {
-        "dexscreener": "https://dexscreener.com/solana/8fsuyvnty4r5fzuksjzkexlq2tx96k3updyrvw5xwj9t",
-        "birdeye": "https://birdeye.so/token/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring?chain=solana",
-        "rugcheck": "https://rugcheck.xyz/tokens/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring",
-        "solscan": "https://solscan.io/token/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring",
-        "bubblemaps": "https://app.bubblemaps.io/sol/token/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring"
-      },
-      "security": {
-        "checked_at": "2026-12-21T18:51:59-05:00",
-        "links": {
-          "dexscreener": "https://dexscreener.com/solana/8fsuyvnty4r5fzuksjzkexlq2tx96k3updyrvw5xwj9t",
-          "birdeye": "https://birdeye.so/token/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring?chain=solana",
-          "rugcheck": "https://rugcheck.xyz/tokens/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring",
-          "solscan": "https://solscan.io/token/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring",
-          "bubblemaps": "https://app.bubblemaps.io/sol/token/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring"
-        },
-        "rugcheck": {
-          "available": true,
-          "score": 1,
-          "score_normalised": 1,
-          "rugged": false,
-          "risks": [],
-          "risk_levels": [],
-          "mint_authority_active": false,
-          "freeze_authority_active": false,
-          "lp_locked_pct": 74.65,
-          "lp_market": "meteora_damm_v2",
-          "total_holders": 13255,
-          "insiders_detected": 30,
-          "launchpad": "Meteora",
-          "insider_network_holding_pct": 6.35
-        },
-        "holders": {
-          "available": true,
-          "source": "rugcheck top holders (pools/lockers excluded)",
-          "rugcheck_ex_pools": {
-            "accounts_counted": 17,
-            "top_holder_pct": 2.97,
-            "top10_holder_pct": 19.04
-          },
-          "accounts_counted": 17,
-          "top_holder_pct": 2.97,
-          "top10_holder_pct": 19.04,
-          "notes": [
-            "solscan: no SOLSCAN_API_KEY",
-            "rpc api.mainnet-beta.solana.com: HTTP 429"
-          ]
-        },
-        "bubblemaps": {
-          "available": false,
-          "status": "needs BUBBLEMAPS_API_KEY (public endpoints unavailable)"
-        },
-        "birdeye": {
-          "available": false,
-          "status": "needs BIRDEYE_API_KEY (public endpoints return 401)"
-        },
-        "rejects": [],
-        "warnings": [],
-        "passed": true,
-        "score_adjustment": 0.0
-      }
-    }
-  ],
+  "cash_usd": 92.51962496828625,
+  "open_positions": [],
   "closed_trades": [
     {
       "id": 1,
@@ -409,10 +310,38 @@
         "solscan": "https://solscan.io/token/9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump",
         "bubblemaps": "https://app.bubblemaps.io/sol/token/9Pq7aLAbhDG2tTnS22cm6kuysZVcZpLFE368HWuypump"
       }
+    },
+    {
+      "id": 12,
+      "chain": "solana",
+      "symbol": "Rings",
+      "token_address": "65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring",
+      "pair_address": "8fSUYVnTy4r5fZUksjzKexLq2Tx96K3UPdYRvW5XWJ9t",
+      "url": "https://dexscreener.com/solana/8fsuyvnty4r5fzuksjzkexlq2tx96k3updyrvw5xwj9t",
+      "opened_at": "2026-12-21T18:52:00-05:00",
+      "closed_at": "2026-12-21T20:52:02-05:00",
+      "reason": "STALE_TIME",
+      "cost_usd": 9.45,
+      "entry_fill_price": 0.0047823499999999994,
+      "exit_market_price": 0.004215,
+      "exit_fill_price": 0.00417285,
+      "qty": 1976.0159754095791,
+      "proceeds_usd": 8.245618262987861,
+      "pnl_usd": -1.2043817370121381,
+      "pnl_pct": -12.744780285842733,
+      "peak_price": 0.004735,
+      "conviction_tier": "standard",
+      "links": {
+        "dexscreener": "https://dexscreener.com/solana/8fsuyvnty4r5fzuksjzkexlq2tx96k3updyrvw5xwj9t",
+        "birdeye": "https://birdeye.so/token/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring?chain=solana",
+        "rugcheck": "https://rugcheck.xyz/tokens/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring",
+        "solscan": "https://solscan.io/token/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring",
+        "bubblemaps": "https://app.bubblemaps.io/sol/token/65iH8k736QNhuUHm1tt8X7yJXpJ517HPPq8BrVdwring"
+      }
     }
   ],
   "created_at": "2026-12-21T15:11:34-05:00",
-  "updated_at": "2026-12-21T20:04:16-05:00",
-  "tick_count": 371,
+  "updated_at": "2026-12-21T21:10:33-05:00",
+  "tick_count": 466,
   "next_position_id": 13
 }
