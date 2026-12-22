@@ -3468,6 +3468,63 @@ def close_position(st: dict, pos: dict, price: float, reason: str, cfg: dict) ->
     return trade
 
 
+# --------------------------------------------------------------------------- bad price-print guard (paper)
+# 2026-12-22: DexScreener printed ~$0.4455 / ~$0.4341 with liquidity.usd 0 / 0.04 for two drained pools
+# (#20, #21), ~9,000-11,000x above entry, which booked fake TAKE_PROFITs. Quotes are sanity-checked here
+# before they can update last/peak price or trigger any exit.
+PRICE_GUARD_MIN_LIQUIDITY_USD = 1000.0   # below this (or missing) the pool is treated as drained/unreliable
+PRICE_GUARD_MAX_UP_JUMP = 5.0            # upward move vs last accepted price above this needs confirmation
+PRICE_GUARD_CONFIRM_TOLERANCE = 0.5      # confirming quote must be within +/-50% of the pending spike
+PRICE_GUARD_DRAINED_CONFIRMATIONS = 12   # consecutive drained quotes (~1 min at 5s) before closing as rugged
+
+
+def pair_liquidity_usd(pair: dict | None):
+    """liquidity.usd from a DexScreener pair, or None when the field is missing/unparseable."""
+    liq = (pair or {}).get("liquidity")
+    if not isinstance(liq, dict) or liq.get("usd") is None:
+        return None
+    try:
+        v = float(liq.get("usd"))
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def guard_price_quote(pos: dict, pair: dict | None, price: float):
+    """Sanity-check a quote for an open paper position.
+
+    Returns (action, note): action is "accept" (use the quote normally), "skip" (ignore this quote,
+    keep last accepted price, evaluate nothing) or "drained" (pool drained for
+    PRICE_GUARD_DRAINED_CONFIRMATIONS consecutive quotes: close at the last accepted price).
+    Mutates only the guard bookkeeping keys on pos (drained_quote_count, pending_spike_price).
+    """
+    tag = f"{pos.get('symbol')}"
+    liq = pair_liquidity_usd(pair)
+    if liq is None or liq < PRICE_GUARD_MIN_LIQUIDITY_USD:
+        n = int(pos.get("drained_quote_count") or 0) + 1
+        pos["drained_quote_count"] = n
+        pos.pop("pending_spike_price", None)
+        liq_txt = "missing" if liq is None else f"${liq:,.2f}"
+        if liq is not None and n >= PRICE_GUARD_DRAINED_CONFIRMATIONS:
+            return "drained", (f"{tag}: pool liquidity {liq_txt} < ${PRICE_GUARD_MIN_LIQUIDITY_USD:,.0f} for {n} consecutive "
+                                 f"quotes (bad print {fmt_price(price)} ignored); closing at last accepted price")
+        return "skip", (f"{tag}: ignoring quote {fmt_price(price)} with liquidity {liq_txt} "
+                         f"(< ${PRICE_GUARD_MIN_LIQUIDITY_USD:,.0f}); keeping last price {fmt_price(pos['last_price'])} "
+                         f"[{n}/{PRICE_GUARD_DRAINED_CONFIRMATIONS}]")
+    pos["drained_quote_count"] = 0
+    ref = fnum(pos.get("last_price")) or fnum(pos.get("market_price_at_entry"))
+    if ref > 0 and price > ref * PRICE_GUARD_MAX_UP_JUMP:
+        pending = fnum(pos.get("pending_spike_price"))
+        if pending > 0 and abs(price / pending - 1.0) <= PRICE_GUARD_CONFIRM_TOLERANCE:
+            pos.pop("pending_spike_price", None)
+            return "accept", f"{tag}: upward jump {price / ref:.1f}x confirmed by second quote, accepting {fmt_price(price)}"
+        pos["pending_spike_price"] = price
+        return "skip", (f"{tag}: ignoring unconfirmed upward jump {fmt_price(ref)} -> {fmt_price(price)} "
+                         f"({price / ref:.1f}x) with liquidity ${liq:,.0f}; waiting for confirmation")
+    pos.pop("pending_spike_price", None)
+    return "accept", ""
+
+
 def refresh_positions(st: dict, cfg: dict):
     """Update open positions with live prices and apply exit rules. Returns (closed trades, warnings)."""
     closed, warnings = [], []
@@ -3509,6 +3566,16 @@ def refresh_positions(st: dict, cfg: dict):
         if price <= 0:
             warnings.append(f"{chain_tag(chain)} {pos['symbol']}: live price unavailable, keeping last price {fmt_price(pos['last_price'])}")
             continue
+        action, note = guard_price_quote(pos, pair, price)
+        if action != "accept":
+            warnings.append(f"{chain_tag(chain)} {note}")
+            if action == "drained":
+                exit_px = fnum(pos.get("last_price")) or fnum(pos.get("market_price_at_entry"))
+                if exit_px > 0:
+                    closed.append(close_position(st, pos, exit_px, "POOL_DRAINED", cfg))
+            continue
+        if note:
+            warnings.append(f"{chain_tag(chain)} {note}")
         reason = evaluate_exit(pos, pair, price, cfg)
         if reason:
             closed.append(close_position(st, pos, price, reason, cfg))
@@ -3873,7 +3940,7 @@ def cmd_status(cfg, args):
 # --------------------------------------------------------------------------- live-readiness scorecard (read-only)
 MONITOR_PID_PATH = os.path.join(BASE_DIR, "monitor.pid")
 MONITOR_HEARTBEAT_PATH = os.path.join(BASE_DIR, "monitor.heartbeat.json")
-EXIT_REASONS = ["TAKE_PROFIT", "TRAILING_STOP", "BREAKEVEN_FLOOR", "STALE_VOLUME", "STALE_TIME", "STOP_LOSS"]
+EXIT_REASONS = ["TAKE_PROFIT", "TRAILING_STOP", "BREAKEVEN_FLOOR", "STALE_VOLUME", "STALE_TIME", "STOP_LOSS", "POOL_DRAINED"]
 
 
 def _read_jsonl(path: str) -> list:
