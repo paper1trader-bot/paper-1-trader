@@ -1,0 +1,63 @@
+{
+  "starting_balance_usd": 100.0,
+  "position_size_usd": 15.0,
+  "max_open_positions": 5,
+  "min_liquidity_usd": 25000,
+  "min_volume_24h_usd": 50000,
+  "min_volume_1h_usd": 15000,
+  "min_price_change_1h_pct": 8.0,
+  "max_price_change_1h_pct": 40.0,
+  "max_price_change_24h_pct": 500.0,
+  "min_buy_sell_ratio_1h": 1.15,
+  "take_profit_pct": 35.0,
+  "stop_loss_pct": -15.0,
+  "trailing_stop_activation_pct": 9.0,
+  "trailing_stop_pct": 6.0,
+  "simulated_fee_slippage_pct": 1.0,
+  "excluded_symbols": [
+    "SOL",
+    "WSOL",
+    "USDC",
+    "USDT",
+    "WBTC",
+    "WETH",
+    "JLP",
+    "MSOL",
+    "JITOSOL",
+    "BNSOL",
+    "USDS",
+    "PYUSD",
+    "EURC",
+    "FDUSD",
+    "DAI"
+  ],
+  "discovery_search_queries": [],
+  "discovery_use_trending_metas": false,
+  "use_geckoterminal_trending": true,
+  "geckoterminal_trending_pages": 3,
+  "use_geckoterminal_new_pools": true,
+  "geckoterminal_new_pools_pages": 2,
+  "scan_top_n": 15,
+  "early_trending": {},
+  "chains": [
+    "solana"
+  ],
+  "live_trading": {
+    "enabled": false
+  },
+  "smart_money": {
+    "use_geckoterminal_trades": false
+  },
+  "max_market_cap_usd": 5000000,
+  "position_sizing": {
+    "standard": {
+      "pct_equity": 0.15
+    },
+    "high": {
+      "pct_equity": 0.2
+    },
+    "top": {
+      "pct_equity": 0.25
+    }
+  }
+}
