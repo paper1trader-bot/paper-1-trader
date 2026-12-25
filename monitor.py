@@ -187,6 +187,31 @@ def run_cycle(cfg: dict, cycle: int) -> dict:
     return {"open": n_after, "closed": closed, "skipped": False, "equity": equity}
 
 
+
+IDLE_INTERVAL_S = 20.0
+
+
+def next_sleep_interval(interval: float) -> float:
+    """Paper idle backoff: sleep longer when state.json has no open positions.
+
+    Fail safe: if state.json cannot be read, or the book is not a list, keep the
+    configured interval. Live mode always keeps the configured interval.
+    """
+    if MODE != "paper":
+        return interval
+    try:
+        with open(trader.STATE_PATH) as f:
+            st = json.load(f)
+        positions = st.get("open_positions")
+        if not isinstance(positions, list):
+            return interval
+        if len(positions) == 0:
+            return max(interval, IDLE_INTERVAL_S)
+        return interval
+    except Exception:  # noqa: BLE001  unreadable state must not slow an active book
+        return interval
+
+
 _STOP = False
 
 
@@ -284,8 +309,9 @@ def main(argv=None) -> int:
             except Exception as e:  # noqa: BLE001  keep the daemon alive on transient errors
                 log(f"cycle {cycle}: ERROR {type(e).__name__}: {e}")
                 heartbeat(cycle, "error", {"error": f"{type(e).__name__}: {e}"})
-            while not _STOP and time.monotonic() - t0 < interval:
-                time.sleep(min(1.0, interval - (time.monotonic() - t0)))
+            sleep_for = next_sleep_interval(interval)
+            while not _STOP and time.monotonic() - t0 < sleep_for:
+                time.sleep(min(1.0, sleep_for - (time.monotonic() - t0)))
     finally:
         log("STOP " + ("live " if MODE == "live" else "") + "exit watcher")
         try:

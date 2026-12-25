@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Supervise Paper 1 isolated scanner (20s) and exit monitor (5s) in one container."""
+"""Supervise Paper 1 isolated scanner (35s) and exit monitor (5s) in one container."""
 import json
 import os
 import signal
@@ -227,7 +227,7 @@ def main():
     one_time_reset_to_400()
 
     procs = {
-        "scanner": [sys.executable, "scanner.py", "--interval", "20"],
+        "scanner": [sys.executable, "scanner.py", "--interval", "35"],
         "monitor": [sys.executable, "monitor.py", "--interval", "5"],
     }
     running = {}

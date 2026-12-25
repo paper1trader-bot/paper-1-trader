@@ -3773,6 +3773,19 @@ def evaluate_exit(pos: dict, pair: dict | None, price: float, cfg: dict, now: da
             reason = "TAKE_PROFIT"
     elif pos["trailing_active"] and price <= pos["peak_price"] * (1.0 - xp["trailing_stop_pct"] / 100.0):
         reason = "TRAILING_STOP"
+    # Profit floor for the pre-partial half: once the peak (same basis as trailing activation,
+    # peak_price vs market_price_at_entry) reaches profit_floor_activation_pct, exit if the mark
+    # falls to entry_fill_price * (1 + profit_floor_pct/100). A 4% trail from a +10% peak is
+    # already above this floor, so TRAILING_STOP normally fires first on a gradual pullback.
+    # The floor still labels a pullback that is at/below +3% when the trail did not already
+    # close the position, and it does not apply to runners.
+    if not reason:
+        floor_act = cfg.get("profit_floor_activation_pct")
+        floor_pct = cfg.get("profit_floor_pct")
+        entry_fill = fnum(pos.get("entry_fill_price"))
+        if floor_act is not None and floor_pct is not None and entry_fill > 0:
+            if peak_change >= fnum(floor_act, 10.0) and price <= entry_fill * (1.0 + fnum(floor_pct, 3.0) / 100.0):
+                reason = "PROFIT_FLOOR"
     # Only once the recorded peak proves the trail was earned (legacy/fixture positions flagged
     # trailing_active without a qualifying peak are left to the older rules).
     if (not reason and pos.get("trailing_active") and xp["breakeven_floor_enabled"]
@@ -4106,7 +4119,7 @@ def cmd_status(cfg, args):
 # --------------------------------------------------------------------------- live-readiness scorecard (read-only)
 MONITOR_PID_PATH = os.path.join(BASE_DIR, "monitor.pid")
 MONITOR_HEARTBEAT_PATH = os.path.join(BASE_DIR, "monitor.heartbeat.json")
-EXIT_REASONS = ["TAKE_PROFIT", "PARTIAL_TAKE_PROFIT", "TRAILING_STOP", "RUNNER_TRAILING_STOP", "BREAKEVEN_FLOOR", "STALE_VOLUME", "STALE_TIME", "STOP_LOSS", "POOL_DRAINED", "POOL_DEAD_NO_QUOTE"]
+EXIT_REASONS = ["TAKE_PROFIT", "PARTIAL_TAKE_PROFIT", "TRAILING_STOP", "RUNNER_TRAILING_STOP", "BREAKEVEN_FLOOR", "PROFIT_FLOOR", "STALE_VOLUME", "STALE_TIME", "STOP_LOSS", "POOL_DRAINED", "POOL_DEAD_NO_QUOTE"]
 
 
 def _read_jsonl(path: str) -> list:
