@@ -1,5 +1,5 @@
 {
-  "starting_balance_usd": 100.0,
+  "starting_balance_usd": 400.0,
   "position_size_usd": 15.0,
   "max_open_positions": 5,
   "min_liquidity_usd": 15000,
