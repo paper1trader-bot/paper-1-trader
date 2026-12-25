@@ -65,5 +65,11 @@
   },
   "security_checks": {
     "rugcheck_reject_warn_risks": false
-  }
+  },
+  "partial_take_profit_enabled": true,
+  "partial_take_profit_fraction": 0.5,
+  "runner_trailing_stop_pct": 12.0,
+  "runner_floor_pct": 0.0,
+  "missing_quote_close_cycles": 36,
+  "missing_quote_close_minutes": 15.0
 }

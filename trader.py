@@ -3468,6 +3468,129 @@ def close_position(st: dict, pos: dict, price: float, reason: str, cfg: dict) ->
     return trade
 
 
+# --------------------------------------------------------------------------- partial take-profit + runner trail (paper)
+# Sell partial_take_profit_fraction at take_profit_pct, keep the rest open as a runner.
+# Before the partial, STOP_LOSS / TRAILING_STOP / BREAKEVEN_FLOOR / stale exits are unchanged.
+DEFAULT_PARTIAL_RUNNER = {
+    "partial_take_profit_enabled": True,
+    "partial_take_profit_fraction": 0.50,
+    "runner_trailing_stop_pct": 12.0,
+    "runner_floor_pct": 0.0,
+}
+
+# Prolonged missing DexScreener quotes (delisted / drained pools that stop printing).
+DEFAULT_MISSING_QUOTE = {
+    "missing_quote_close_cycles": 36,
+    "missing_quote_close_minutes": 15.0,
+}
+
+
+def partial_runner_cfg(cfg: dict) -> dict:
+    out = dict(DEFAULT_PARTIAL_RUNNER)
+    for k in DEFAULT_PARTIAL_RUNNER:
+        if k in cfg and cfg[k] is not None:
+            out[k] = cfg[k]
+    out["partial_take_profit_enabled"] = bool(out["partial_take_profit_enabled"])
+    frac = fnum(out["partial_take_profit_fraction"], 0.50)
+    if not (0.0 < frac < 1.0):
+        frac = 0.50
+    out["partial_take_profit_fraction"] = frac
+    out["runner_trailing_stop_pct"] = fnum(out["runner_trailing_stop_pct"], 12.0)
+    out["runner_floor_pct"] = fnum(out["runner_floor_pct"], 0.0)
+    return out
+
+
+def missing_quote_cfg(cfg: dict) -> dict:
+    out = dict(DEFAULT_MISSING_QUOTE)
+    for k in DEFAULT_MISSING_QUOTE:
+        if k in cfg and cfg[k] is not None:
+            out[k] = cfg[k]
+    out["missing_quote_close_cycles"] = int(fnum(out["missing_quote_close_cycles"], 36))
+    out["missing_quote_close_minutes"] = fnum(out["missing_quote_close_minutes"], 15.0)
+    return out
+
+
+def partial_take_profit(st: dict, pos: dict, price: float, cfg: dict) -> dict:
+    """Sell a fraction of an open position at price. Leaves the runner open. Same exit fee/slippage as close_position."""
+    pr = partial_runner_cfg(cfg)
+    frac = pr["partial_take_profit_fraction"]
+    slip = cfg["simulated_fee_slippage_pct"] / 100.0
+    fill = price * (1.0 - slip)
+    sell_qty = pos["qty"] * frac
+    cost_sold = pos["cost_usd"] * frac
+    proceeds = sell_qty * fill
+    pnl = proceeds - cost_sold
+    trade = {
+        "id": pos["id"], "chain": record_chain(pos), "symbol": pos["symbol"], "token_address": pos["token_address"],
+        "pair_address": pos.get("pair_address"), "url": pos["url"],
+        "opened_at": pos["opened_at"], "closed_at": now_iso(), "reason": "PARTIAL_TAKE_PROFIT",
+        "cost_usd": cost_sold, "entry_fill_price": pos["entry_fill_price"],
+        "exit_market_price": price, "exit_fill_price": fill, "qty": sell_qty,
+        "proceeds_usd": proceeds, "pnl_usd": pnl, "pnl_pct": (pnl / cost_sold * 100.0) if cost_sold else 0.0,
+        "peak_price": pos["peak_price"],
+        "conviction_tier": pos.get("conviction_tier"),
+        "links": pos.get("links") or source_links(pos["token_address"], pos.get("url")),
+        "partial": True,
+        "partial_fraction": frac,
+    }
+    st["cash_usd"] += proceeds
+    pos["qty"] = pos["qty"] - sell_qty
+    pos["cost_usd"] = pos["cost_usd"] - cost_sold
+    pos["partial_tp_taken"] = True
+    pos["trailing_active"] = True
+    pos["peak_price"] = max(pos.get("peak_price") or price, price)
+    pos["partial_tp_at"] = trade["closed_at"]
+    pos["partial_tp_price"] = price
+    st["closed_trades"].append(trade)
+    log_event({"event": "PARTIAL_TAKE_PROFIT", "position_id": pos["id"],
+               **{k: v for k, v in trade.items() if k != "id"}, "cash_after": st["cash_usd"],
+               "remaining_qty": pos["qty"], "remaining_cost_usd": pos["cost_usd"]})
+    return trade
+
+
+def _elapsed_minutes_since(ts, now: datetime | None = None) -> float | None:
+    if not ts:
+        return None
+    try:
+        then = datetime.fromisoformat(ts)
+    except (TypeError, ValueError):
+        return None
+    now = now or datetime.now().astimezone()
+    if then.tzinfo is None:
+        then = then.astimezone()
+    if now.tzinfo is None:
+        now = now.astimezone()
+    return (now - then).total_seconds() / 60.0
+
+
+def note_missing_quote(pos: dict, cfg: dict, now: datetime | None = None) -> bool:
+    """Count a consecutive missing live quote. Return True when the dead-pool rule says to close.
+
+    Close only when the quote has been missing for at least missing_quote_close_minutes since
+    last_price_at AND we have seen repeated misses:
+      missing_quote_count >= missing_quote_close_cycles
+      OR missing_quote_count >= 3
+    A short DexScreener hiccup (a couple of cycles, or under 15 minutes) never closes.
+    """
+    pos["missing_quote_count"] = int(pos.get("missing_quote_count") or 0) + 1
+    mq = missing_quote_cfg(cfg)
+    elapsed = _elapsed_minutes_since(pos.get("last_price_at") or pos.get("opened_at"), now)
+    if elapsed is None:
+        return False
+    count = int(pos["missing_quote_count"])
+    cycles = max(int(mq["missing_quote_close_cycles"]), 1)
+    minutes = fnum(mq["missing_quote_close_minutes"], 15.0)
+    repeated = count >= cycles or count >= 3
+    return elapsed >= minutes and repeated
+
+
+def close_dead_no_quote(st: dict, pos: dict, cfg: dict) -> dict:
+    """Close a position whose pool stopped quoting, at $0 proceeds."""
+    trade = close_position(st, pos, 0.0, "POOL_DEAD_NO_QUOTE", cfg)
+    # close_position already uses price 0 -> fill 0, proceeds 0, pnl = -cost, pnl_pct = -100.
+    return trade
+
+
 # --------------------------------------------------------------------------- bad price-print guard (paper)
 # 2026-12-22: DexScreener printed ~$0.4455 / ~$0.4341 with liquidity.usd 0 / 0.04 for two drained pools
 # (#20, #21), ~9,000-11,000x above entry, which booked fake TAKE_PROFITs. Quotes are sanity-checked here
@@ -3537,11 +3660,20 @@ def refresh_positions(st: dict, cfg: dict):
     pair_lookup: dict = {}
     for chain, plist in by_chain.items():
         addrs = list(dict.fromkeys(norm_addr(chain, p["token_address"]) for p in plist))
+        fetch_failed = False
         try:
             fetched = fetch_pairs_for_tokens(addrs) if chain == CHAIN else fetch_pairs_for_tokens(addrs, chain=chain)
         except Exception as e:
             warnings.append(f"{chain}: price fetch failed ({e})")
             fetched = []
+            fetch_failed = True
+        # fetch_pairs_for_tokens swallows API errors and returns []. An empty response for a
+        # chain that has open positions is treated as an outage, not as every pool being delisted,
+        # so a DexScreener failure cannot zero the book. A token missing from a non-empty response
+        # is a real missing quote.
+        if not fetch_failed and not fetched:
+            fetch_failed = True
+        pair_lookup_failed = fetch_failed
         by_pair_addr = {}
         for fp in fetched:
             if fp.get("chainId") == chain and fp.get("pairAddress"):
@@ -3550,11 +3682,11 @@ def refresh_positions(st: dict, cfg: dict):
             best = best_pairs_by_token(fetched, wanted=set(addrs))
         else:
             best = best_pairs_by_token(fetched, wanted=set(addrs), chain=chain)
-        pair_lookup[chain] = (by_pair_addr, best)
+        pair_lookup[chain] = (by_pair_addr, best, pair_lookup_failed)
 
     for pos in list(positions):
         chain = record_chain(pos)
-        by_pair_addr, best = pair_lookup.get(chain, ({}, {}))
+        by_pair_addr, best, fetch_failed = pair_lookup.get(chain, ({}, {}, True))
         pair = by_pair_addr.get(str(pos.get("pair_address") or "").lower())
         if pair is None:
             pair = best.get(norm_addr(chain, pos["token_address"]))
@@ -3565,7 +3697,19 @@ def refresh_positions(st: dict, cfg: dict):
         price = fnum(pair.get("priceUsd"), default=0.0) if pair else 0.0
         if price <= 0:
             warnings.append(f"{chain_tag(chain)} {pos['symbol']}: live price unavailable, keeping last price {fmt_price(pos['last_price'])}")
+            if not fetch_failed:
+                if note_missing_quote(pos, cfg):
+                    closed.append(close_dead_no_quote(st, pos, cfg))
+                    warnings.append(f"{chain_tag(chain)} {pos['symbol']}: no live quote for "
+                                    f"{int(pos.get('missing_quote_count') or 0)} checks and "
+                                    f">= {missing_quote_cfg(cfg)['missing_quote_close_minutes']:g} min since last price; "
+                                    f"closing as POOL_DEAD_NO_QUOTE at $0")
+                else:
+                    warnings.append(f"{chain_tag(chain)} {pos['symbol']}: missing quote "
+                                    f"{int(pos.get('missing_quote_count') or 0)} consecutive; not closing yet")
             continue
+        # A live price came back (even if the drained-pool guard later rejects it): quote is not missing.
+        pos["missing_quote_count"] = 0
         action, note = guard_price_quote(pos, pair, price)
         if action != "accept":
             warnings.append(f"{chain_tag(chain)} {note}")
@@ -3577,7 +3721,9 @@ def refresh_positions(st: dict, cfg: dict):
         if note:
             warnings.append(f"{chain_tag(chain)} {note}")
         reason = evaluate_exit(pos, pair, price, cfg)
-        if reason:
+        if reason == "PARTIAL_TAKE_PROFIT":
+            closed.append(partial_take_profit(st, pos, price, cfg))
+        elif reason:
             closed.append(close_position(st, pos, price, reason, cfg))
     return closed, warnings
 
@@ -3601,10 +3747,30 @@ def evaluate_exit(pos: dict, pair: dict | None, price: float, cfg: dict, now: da
         pos["trailing_active"] = True
 
     reason = None
+    pr = partial_runner_cfg(cfg)
+    if pos.get("partial_tp_taken"):
+        # Runner half: do not cap at take_profit_pct again. Wider trail off the peak, plus a
+        # floor at the entry fill price so the second half is not given back through entry.
+        trail = pr["runner_trailing_stop_pct"]
+        peak = fnum(pos.get("peak_price")) or price
+        if price <= peak * (1.0 - trail / 100.0):
+            reason = "RUNNER_TRAILING_STOP"
+        entry_fill = fnum(pos.get("entry_fill_price"))
+        if not reason and entry_fill > 0 and price <= entry_fill * (1.0 + pr["runner_floor_pct"] / 100.0):
+            reason = "RUNNER_TRAILING_STOP"
+        if not reason:
+            stale = stale_exit_reason(pos, pair, change, cfg, now)
+            # STALE_TIME is skipped for an armed runner; STALE_VOLUME still applies.
+            if stale == "STALE_VOLUME":
+                reason = stale
+        return reason
     if change <= xp["stop_loss_pct"]:
         reason = "STOP_LOSS"
     elif change >= xp["take_profit_pct"]:
-        reason = "TAKE_PROFIT"
+        if pr["partial_take_profit_enabled"] and not pos.get("partial_tp_taken"):
+            reason = "PARTIAL_TAKE_PROFIT"
+        else:
+            reason = "TAKE_PROFIT"
     elif pos["trailing_active"] and price <= pos["peak_price"] * (1.0 - xp["trailing_stop_pct"] / 100.0):
         reason = "TRAILING_STOP"
     # Only once the recorded peak proves the trail was earned (legacy/fixture positions flagged
@@ -3940,7 +4106,7 @@ def cmd_status(cfg, args):
 # --------------------------------------------------------------------------- live-readiness scorecard (read-only)
 MONITOR_PID_PATH = os.path.join(BASE_DIR, "monitor.pid")
 MONITOR_HEARTBEAT_PATH = os.path.join(BASE_DIR, "monitor.heartbeat.json")
-EXIT_REASONS = ["TAKE_PROFIT", "TRAILING_STOP", "BREAKEVEN_FLOOR", "STALE_VOLUME", "STALE_TIME", "STOP_LOSS", "POOL_DRAINED"]
+EXIT_REASONS = ["TAKE_PROFIT", "PARTIAL_TAKE_PROFIT", "TRAILING_STOP", "RUNNER_TRAILING_STOP", "BREAKEVEN_FLOOR", "STALE_VOLUME", "STALE_TIME", "STOP_LOSS", "POOL_DRAINED", "POOL_DEAD_NO_QUOTE"]
 
 
 def _read_jsonl(path: str) -> list:
