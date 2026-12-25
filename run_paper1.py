@@ -100,73 +100,210 @@ def one_time_reset_to_400():
         print(f"[run_paper1] one-time reset FAILED: {type(e).__name__}: {e}", flush=True)
 
 
-one_time_reset_to_400()
-
-PROCS = {
-    "scanner": [sys.executable, "scanner.py", "--interval", "20"],
-    "monitor": [sys.executable, "monitor.py", "--interval", "5"],
-}
-running = {}
-stopping = False
 
 
-def handle_signal(signum, _frame):
-    global stopping
-    stopping = True
-    print(f"[run_paper1] Received signal {signum}, shutting down children...", flush=True)
+
+# ---------------------------------------------------------------------------
+# Console reporting helpers (read-only; never modify state.json or config.json)
+# ---------------------------------------------------------------------------
+
+def _num(value, default=0.0):
+    try:
+        if value is None:
+            return default
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _clean(text, fallback="?"):
+    """Make a value safe for a single console line."""
+    s = "" if text is None else str(text)
+    s = " ".join(s.split())
+    return s if s else fallback
+
+
+def _signed_usd(x):
+    x = _num(x)
+    return f"$-{abs(x):.2f}" if x < 0 else f"$+{x:.2f}" if x > 0 else "$0.00"
+
+
+def _signed_pct(x):
+    return f"{_num(x):+.1f}%"
+
+
+def read_state_safe(path):
+    """Read state.json; return None on any error (e.g. concurrent write) instead of raising."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            st = json.load(f)
+        return st if isinstance(st, dict) else None
+    except Exception:
+        return None
+
+
+def position_value(pos, slip):
+    """Liquidation value net of simulated exit fee/slippage (same as the equity calc)."""
+    return _num(pos.get("qty")) * _num(pos.get("last_price")) * (1.0 - slip)
+
+
+def format_open_position(pos, slip):
+    cost = _num(pos.get("cost_usd"))
+    value = position_value(pos, slip)
+    pct = (value - cost) / cost * 100.0 if cost else 0.0
+    runner = " [50% runner]" if pos.get("partial_tp_taken") else ""
+    return (f"#{_clean(pos.get('id'))} {_clean(pos.get('symbol'))} "
+            f"${cost:.2f}->${value:.2f} ({_signed_pct(pct)}){runner}")
+
+
+def format_positions(positions, slip):
+    items = [format_open_position(p, slip) for p in (positions or []) if isinstance(p, dict)]
+    return "pos=[" + "; ".join(items) + "]"
+
+
+def format_heartbeat(st, slip):
+    cash = _num(st.get("cash_usd"))
+    opens = [p for p in (st.get("open_positions") or []) if isinstance(p, dict)]
+    closed = [t for t in (st.get("closed_trades") or []) if isinstance(t, dict)]
+    equity = cash + sum(position_value(p, slip) for p in opens)
+    return (f"[run_paper1] alive | cash=${cash:.2f} | equity=${equity:.2f} | open={len(opens)} | "
+            f"closed={len(closed)} | ticks={_clean(st.get('tick_count', 0), '0')} | {format_positions(opens, slip)}")
+
+
+def format_closed_trade(t):
+    pnl = _num(t.get("pnl_usd"))
+    if t.get("pnl_pct") is not None:
+        pct = _num(t.get("pnl_pct"))
+    else:
+        cost = _num(t.get("cost_usd"))
+        pct = pnl / cost * 100.0 if cost else 0.0
+    return (f"[run_paper1] closed | #{_clean(t.get('id'))} {_clean(t.get('symbol'))} | "
+            f"{_clean(t.get('reason'), 'CLOSED')} | pnl={_signed_usd(pnl)} ({_signed_pct(pct)})")
+
+
+def _closed_key(t):
+    # Partial take-profit and the runner's final exit share the position id, so include time/reason.
+    return (_clean(t.get("id")), _clean(t.get("closed_at"), ""), _clean(t.get("reason"), ""),
+            _clean(t.get("symbol"), ""))
+
+
+class ClosedTradeTracker:
+    """Tracks which closed trades have been printed so each is logged exactly once."""
+
+    def __init__(self, startup_recent=3):
+        self.startup_recent = startup_recent
+        self.seen = set()
+        self.seen_order = []
+
+    def _remember(self, key):
+        if key not in self.seen:
+            self.seen.add(key)
+            self.seen_order.append(key)
+
+    def _closed(self, st):
+        return [t for t in (st.get("closed_trades") or []) if isinstance(t, dict)]
+
+    def startup_lines(self, st):
+        closed = self._closed(st)
+        for t in closed:
+            self._remember(_closed_key(t))
+        recent = closed[-self.startup_recent:] if self.startup_recent > 0 else []
+        lines = []
+        lines.extend(format_closed_trade(t) for t in recent)
+        return lines
+
+    def new_lines(self, st):
+        lines = []
+        for t in self._closed(st):
+            key = _closed_key(t)
+            if key not in self.seen:
+                self._remember(key)
+                lines.append(format_closed_trade(t))
+        return lines
+
+
+
+def main():
+    one_time_reset_to_400()
+
+    procs = {
+        "scanner": [sys.executable, "scanner.py", "--interval", "20"],
+        "monitor": [sys.executable, "monitor.py", "--interval", "5"],
+    }
+    running = {}
+    stop = {"flag": False}
+
+    def handle_signal(signum, _frame):
+        stop["flag"] = True
+        print(f"[run_paper1] Received signal {signum}, shutting down children...", flush=True)
+        for p in running.values():
+            if p.poll() is None:
+                p.terminate()
+
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
+
+    def start_proc(name, cmd):
+        print(f"[run_paper1] Starting {name}: {' '.join(cmd)}", flush=True)
+        return subprocess.Popen(cmd, cwd=BASE_DIR)
+
+    for name, cmd in procs.items():
+        running[name] = start_proc(name, cmd)
+
+    # Console position/PnL reporting. Read-only: never writes state.json.
+    try:
+        slip = float(cfg.get("simulated_fee_slippage_pct", 1.0) or 1.0) / 100.0
+    except (TypeError, ValueError):
+        slip = 0.01
+    state_path = os.path.join(BASE_DIR, "state.json")
+    closed_tracker = ClosedTradeTracker(startup_recent=3)
+    startup_done = False
+
+    last_status = 0.0
+    while not stop["flag"]:
+        for name, cmd in procs.items():
+            proc = running[name]
+            rc = proc.poll()
+            if rc is not None:
+                print(f"[run_paper1] {name} exited with code {rc}; restarting in 3s...", flush=True)
+                time.sleep(3)
+                if not stop["flag"]:
+                    running[name] = start_proc(name, cmd)
+        # Check for newly closed trades every loop (~2s) so closes show up promptly, one line each.
+        st = read_state_safe(state_path)
+        if st is not None:
+            try:
+                if not startup_done:
+                    for line in closed_tracker.startup_lines(st):
+                        print(line, flush=True)
+                    startup_done = True
+                else:
+                    for line in closed_tracker.new_lines(st):
+                        print(line, flush=True)
+            except Exception as e:
+                print(f"[run_paper1] closed-trade log error: {type(e).__name__}: {e}", flush=True)
+        now = time.time()
+        if now - last_status >= 60:
+            last_status = now
+            if st is None:
+                st = read_state_safe(state_path)
+            if st is None:
+                print("[run_paper1] alive (status read error: state.json unreadable this cycle)", flush=True)
+            else:
+                try:
+                    print(format_heartbeat(st, slip), flush=True)
+                except Exception as e:
+                    print(f"[run_paper1] alive (status format error: {type(e).__name__}: {e})", flush=True)
+        time.sleep(2)
+
     for p in running.values():
         if p.poll() is None:
-            p.terminate()
+            try:
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+    print("[run_paper1] Shutdown complete.", flush=True)
 
 
-signal.signal(signal.SIGTERM, handle_signal)
-signal.signal(signal.SIGINT, handle_signal)
-
-
-def start_proc(name, cmd):
-    print(f"[run_paper1] Starting {name}: {' '.join(cmd)}", flush=True)
-    return subprocess.Popen(cmd, cwd=BASE_DIR)
-
-
-for name, cmd in PROCS.items():
-    running[name] = start_proc(name, cmd)
-
-last_status = 0.0
-while not stopping:
-    for name, cmd in PROCS.items():
-        proc = running[name]
-        rc = proc.poll()
-        if rc is not None:
-            print(f"[run_paper1] {name} exited with code {rc}; restarting in 3s...", flush=True)
-            time.sleep(3)
-            if not stopping:
-                running[name] = start_proc(name, cmd)
-    now = time.time()
-    if now - last_status >= 60:
-        last_status = now
-        try:
-            with open(os.path.join(BASE_DIR, "state.json"), "r", encoding="utf-8") as f:
-                st = json.load(f)
-            cash = float(st.get("cash_usd", 0) or 0)
-            slip = float(cfg.get("simulated_fee_slippage_pct", 1.0) or 1.0) / 100.0
-            equity = cash
-            for pos in st.get("open_positions") or []:
-                try:
-                    equity += float(pos.get("qty") or 0) * float(pos.get("last_price") or 0) * (1.0 - slip)
-                except (TypeError, ValueError):
-                    continue
-            print(
-                f"[run_paper1] alive | cash=${cash:.2f} | equity=${equity:.2f} | open={len(st.get('open_positions', []))} | ticks={st.get('tick_count', 0)}",
-                flush=True,
-            )
-        except Exception as e:
-            print(f"[run_paper1] alive (status read error: {e})", flush=True)
-    time.sleep(2)
-
-for p in running.values():
-    if p.poll() is None:
-        try:
-            p.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            p.kill()
-print("[run_paper1] Shutdown complete.", flush=True)
+if __name__ == "__main__":
+    main()
