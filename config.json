@@ -2,7 +2,7 @@
   "starting_balance_usd": 400.0,
   "position_size_usd": 15.0,
   "max_open_positions": 5,
-  "min_liquidity_usd": 30000,
+  "min_liquidity_usd": 20000,
   "min_volume_24h_usd": 50000,
   "min_volume_1h_usd": 15000,
   "min_price_change_1h_pct": 5.0,
@@ -99,6 +99,9 @@
       "https://solana-rpc.publicnode.com",
       "https://api.mainnet-beta.solana.com"
     ]
+  },
+  "entry_quality": {
+    "young_pair_min_buy_sell_ratio_1h": 1.4
   },
   "steady_climber_scoring": {
     "enabled": true,

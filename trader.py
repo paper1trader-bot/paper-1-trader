@@ -1052,7 +1052,7 @@ DEFAULT_ENTRY_QUALITY = {
     "late_pump_24h_pct": 150.0,
     "late_pump_min_buy_sell_ratio_1h": 1.6,
     "min_pair_age_hours": 3.0,
-    "young_pair_min_buy_sell_ratio_1h": 1.6,
+    "young_pair_min_buy_sell_ratio_1h": 1.4,
     "young_pair_min_volume_1h_usd": 20000.0,
 }
 
