@@ -510,6 +510,7 @@ def discover_ethereum_token_addresses(cfg: dict, verbose=True):
             time.sleep(0.5)
             continue
         n = 0
+        _remember_gecko_pool_created(data, "ethereum")
         for a in geckoterminal_eth_pool_tokens(data, majors):
             _funnel_add("raw_feed_items", 1)
             if a in majors:
@@ -675,6 +676,7 @@ def discover_token_addresses(cfg: dict, verbose=True):
             print(f"  [warn] geckoterminal {path}: {e}", file=sys.stderr)
             continue
         n = 0
+        _remember_gecko_pool_created(data, "solana")
         for addr in geckoterminal_pool_tokens(data, quote_majors):
             _funnel_add("raw_feed_items", 1)
             if addr in excluded_mints:
@@ -788,6 +790,155 @@ def normalize(pair: dict) -> dict:
     }
 
 
+
+# GeckoTerminal pool_created_at captured during discovery, used when DexScreener omits pairCreatedAt.
+# Keys: (chain, pool_address_lower) and (chain, token_address_lower) -> timestamps.
+_GECKO_CREATED_BY_POOL: dict = {}
+_GECKO_CREATED_BY_TOKEN: dict = {}
+
+
+def _remember_gecko_pool_created(data, chain: str) -> None:
+    """Record GeckoTerminal attributes.pool_created_at (ISO-8601) by pool address and token."""
+    pools = (data or {}).get("data") if isinstance(data, dict) else None
+    if not isinstance(pools, list):
+        return
+    prefix = "eth_" if chain == "ethereum" else "solana_"
+    for pool in pools:
+        if not isinstance(pool, dict):
+            continue
+        attrs = pool.get("attributes") or {}
+        created = attrs.get("pool_created_at")
+        if not created:
+            continue
+        pool_addr = attrs.get("address")
+        if not pool_addr:
+            pid = pool.get("id") or ""
+            if isinstance(pid, str) and pid.startswith(prefix):
+                pool_addr = pid[len(prefix):]
+        if pool_addr:
+            _GECKO_CREATED_BY_POOL[(chain, str(pool_addr).lower())] = created
+        rel = pool.get("relationships") or {}
+        for side in ("base_token", "quote_token"):
+            tid = ((rel.get(side) or {}).get("data") or {}).get("id") or ""
+            if isinstance(tid, str) and tid.startswith(prefix):
+                tok = tid[len(prefix):]
+                if tok:
+                    bucket = _GECKO_CREATED_BY_TOKEN.setdefault((chain, tok.lower()), [])
+                    if created not in bucket:
+                        bucket.append(created)
+
+
+def attach_gecko_pool_created(c: dict) -> None:
+    """If DexScreener did not supply pairCreatedAt, attach GeckoTerminal pool_created_at."""
+    if c.get("pair_created_at") or c.get("pairCreatedAt") or c.get("pool_created_at") or c.get("poolCreatedAt"):
+        return
+    chain = record_chain(c)
+    pair = str(c.get("pair_address") or "").lower()
+    if pair and (chain, pair) in _GECKO_CREATED_BY_POOL:
+        c["pool_created_at"] = _GECKO_CREATED_BY_POOL[(chain, pair)]
+        return
+    tok = str(c.get("token_address") or "").lower()
+    stamps = _GECKO_CREATED_BY_TOKEN.get((chain, tok)) or []
+    # Only use a token-level timestamp when every recorded pool for that token agrees.
+    if len(stamps) == 1:
+        c["pool_created_at"] = stamps[0]
+
+
+def created_epoch_ms(value):
+    """Parse DexScreener pairCreatedAt (ms epoch) or GeckoTerminal pool_created_at (ISO-8601)."""
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        v = float(value)
+        if not math.isfinite(v) or v <= 0:
+            return None
+        if v < 1e11:  # seconds
+            v *= 1000.0
+        return v
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        v = float(s)
+        if math.isfinite(v) and v > 0:
+            if v < 1e11:
+                v *= 1000.0
+            return v
+    except ValueError:
+        pass
+    try:
+        iso = s[:-1] + "+00:00" if s.endswith("Z") else s
+        dt = datetime.fromisoformat(iso)
+        if dt.tzinfo is None:
+            from datetime import timezone
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp() * 1000.0
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def candidate_pool_age_hours(c: dict):
+    """Age in hours from pairCreatedAt or pool_created_at. Returns (age_hours or None, source)."""
+    saw_timestamp = False
+    for key in ("pair_created_at", "pairCreatedAt", "pool_created_at", "poolCreatedAt"):
+        if key not in c or c.get(key) in (None, ""):
+            continue
+        saw_timestamp = True
+        ms = created_epoch_ms(c.get(key))
+        if ms is None:
+            continue
+        return max((time.time() * 1000.0 - ms) / 3_600_000.0, 0.0), key
+    if saw_timestamp:
+        return None, "unparseable"
+    age = c.get("pair_age_hours")
+    if age is not None:
+        try:
+            age_f = float(age)
+        except (TypeError, ValueError):
+            age_f = None
+        if age_f is not None and math.isfinite(age_f):
+            return max(age_f, 0.0), "pair_age_hours"
+    return None, None
+
+
+def pool_age_window_failures(c: dict, cfg: dict) -> list:
+    """Hard pool-age window: min_pool_age_minutes .. max_pool_age_hours.
+
+    Off when both keys are absent. Missing or unparseable creation time fails closed.
+    Exactly the minimum age and exactly the maximum age pass.
+    """
+    min_m = cfg.get("min_pool_age_minutes")
+    max_h = cfg.get("max_pool_age_hours")
+    if min_m is None and max_h is None:
+        return []
+    age, src = candidate_pool_age_hours(c)
+    if age is None:
+        sym = c.get("symbol") or "?"
+        print(f"  [pool-age] skip {sym}: missing or unparseable pool creation timestamp "
+              f"(checked pairCreatedAt and pool_created_at)", file=sys.stderr)
+        c["pool_age_hours"] = None
+        return ["pool-age-unknown"]
+    c["pool_age_hours"] = age
+    if c.get("pair_age_hours") is None:
+        c["pair_age_hours"] = age
+    fails = []
+    if min_m is not None:
+        try:
+            min_minutes = float(min_m)
+        except (TypeError, ValueError):
+            min_minutes = None
+        if min_minutes is not None and age * 60.0 + 1e-9 < min_minutes:
+            fails.append("pool-age<min")
+    if max_h is not None:
+        try:
+            max_hours = float(max_h)
+        except (TypeError, ValueError):
+            max_hours = None
+        if max_hours is not None and age - 1e-9 > max_hours:
+            fails.append("pool-age>max")
+    return fails
+
+
 def pair_age_hours(created_ms):
     try:
         if not created_ms:
@@ -855,6 +1006,7 @@ def filter_failures(c: dict, cfg: dict) -> list:
     fails.extend(momentum_5m_failures(c, cfg))
     fails.extend(quality_failures(c, cfg))
     fails.extend(market_cap_failures(c, cfg))
+    fails.extend(pool_age_window_failures(c, cfg))
     return fails
 
 
@@ -1683,6 +1835,8 @@ _BASE_REASON_BUCKETS = {
     "buy/sell": "low_buy_sell_1h", "txns1h": "low_txns_1h", "chg5m": "falling_5m", "chg5m:n/a": "missing_5m_data",
     "buy/sell5m": "low_buy_sell_5m", "late-pump": "late_pump", "young-pair": "young_pair",
     "mc>max": "market_cap_too_high", "mc:missing": "market_cap_missing",
+    "pool-age<min": "pool_age_below_min", "pool-age>max": "pool_age_above_max",
+    "pool-age-unknown": "pool_age_unknown",
 }
 
 
@@ -1874,6 +2028,7 @@ def scan_ethereum_market(cfg: dict, verbose=True) -> list:
     for a, p in best.items():
         c = normalize(p)
         c["chain"] = "ethereum"
+        attach_gecko_pool_created(c)
         if is_excluded(c, cfg):
             excluded += 1
             _funnel_eval(c, True)
@@ -1904,6 +2059,7 @@ def scan_solana_market(cfg: dict, verbose=True) -> list:
     for p in best.values():
         c = normalize(p)
         c["chain"] = "solana"
+        attach_gecko_pool_created(c)
         if is_excluded(c, cfg):
             excluded += 1
             _funnel_eval(c, True)

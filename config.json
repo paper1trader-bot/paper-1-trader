@@ -48,7 +48,7 @@
   "smart_money": {
     "use_geckoterminal_trades": false
   },
-  "max_market_cap_usd": 5000000,
+  "max_market_cap_usd": 400000,
   "position_sizing": {
     "standard": {
       "pct_equity": 0.15
@@ -73,5 +73,7 @@
   "missing_quote_close_cycles": 36,
   "missing_quote_close_minutes": 15.0,
   "profit_floor_activation_pct": 10.0,
-  "profit_floor_pct": 3.0
+  "profit_floor_pct": 3.0,
+  "min_pool_age_minutes": 30,
+  "max_pool_age_hours": 72
 }
