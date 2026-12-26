@@ -3618,6 +3618,8 @@ def close_position(st: dict, pos: dict, price: float, reason: str, cfg: dict) ->
     }
     st["cash_usd"] += proceeds
     st["open_positions"] = [p for p in st["open_positions"] if p["id"] != pos["id"]]
+    if pos.get("copy_source"):
+        trade["copy_source"] = pos.get("copy_source")
     st["closed_trades"].append(trade)
     log_event({"event": "CLOSE", "position_id": pos["id"],
                **{k: v for k, v in trade.items() if k != "id"}, "cash_after": st["cash_usd"]})
@@ -3697,6 +3699,8 @@ def partial_take_profit(st: dict, pos: dict, price: float, cfg: dict) -> dict:
     pos["peak_price"] = max(pos.get("peak_price") or price, price)
     pos["partial_tp_at"] = trade["closed_at"]
     pos["partial_tp_price"] = price
+    if pos.get("copy_source"):
+        trade["copy_source"] = pos.get("copy_source")
     st["closed_trades"].append(trade)
     log_event({"event": "PARTIAL_TAKE_PROFIT", "position_id": pos["id"],
                **{k: v for k, v in trade.items() if k != "id"}, "cash_after": st["cash_usd"],
@@ -4003,6 +4007,16 @@ def cmd_tick(cfg, args):
         print(f"  Checked {n_before} open position(s); no exits triggered.")
     elif not n_before:
         print("  No open positions to manage.")
+
+    # Copy-trade signals run after exits and before the regular market scan, so they get
+    # first claim on free slots. Failures stay inside copy_trader and never abort the tick.
+    try:
+        import copy_trader
+        copy_trader.run_copy_trading(sys.modules[__name__], cfg)
+        with state_lock():
+            st = load_state(cfg)
+    except Exception as e:
+        print(f"  [copy_trade] skipped: {type(e).__name__}: {e}")
 
     try:
         _funnel_st_before = copy.deepcopy(st)

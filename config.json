@@ -75,5 +75,29 @@
   "profit_floor_activation_pct": 15.0,
   "profit_floor_pct": 5.0,
   "min_pool_age_minutes": 30,
-  "max_pool_age_hours": 72
+  "max_pool_age_hours": 72,
+  "copy_trading": {
+    "enabled": true,
+    "mode": "alongside",
+    "wallets": [
+      {
+        "label": "@pointfarmcap",
+        "chain": "solana",
+        "address": "Beqv6dzTcjV2eodo8RRXCiCcnSYrS1vkQKhfqwHXqeit"
+      }
+    ],
+    "mirror_sells": true,
+    "min_liquidity_usd": 5000,
+    "max_txs_per_tick": 5,
+    "cooldown_minutes_per_token": 60,
+    "ignore_mints": [
+      "So11111111111111111111111111111111111111112",
+      "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+    ],
+    "rpc_urls": [
+      "https://solana-rpc.publicnode.com",
+      "https://api.mainnet-beta.solana.com"
+    ]
+  }
 }

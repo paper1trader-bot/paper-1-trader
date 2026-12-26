@@ -152,8 +152,9 @@ def format_open_position(pos, slip):
     value = position_value(pos, slip)
     pct = (value - cost) / cost * 100.0 if cost else 0.0
     runner = " [50% runner]" if pos.get("partial_tp_taken") else ""
+    copy = f" [copy:{_clean(pos.get('copy_source'))}]" if pos.get("copy_source") else ""
     return (f"#{_clean(pos.get('id'))} {_clean(pos.get('symbol'))} "
-            f"${cost:.2f}->${value:.2f} ({_signed_pct(pct)}){runner}")
+            f"${cost:.2f}->${value:.2f} ({_signed_pct(pct)}){runner}{copy}")
 
 
 def format_positions(positions, slip):
@@ -177,14 +178,49 @@ def format_closed_trade(t):
     else:
         cost = _num(t.get("cost_usd"))
         pct = pnl / cost * 100.0 if cost else 0.0
+    copy = f" | copy={_clean(t.get('copy_source'))}" if t.get("copy_source") else ""
     return (f"[run_paper1] closed | #{_clean(t.get('id'))} {_clean(t.get('symbol'))} | "
-            f"{_clean(t.get('reason'), 'CLOSED')} | pnl={_signed_usd(pnl)} ({_signed_pct(pct)})")
+            f"{_clean(t.get('reason'), 'CLOSED')} | pnl={_signed_usd(pnl)} ({_signed_pct(pct)}){copy}")
 
 
 def _closed_key(t):
     # Partial take-profit and the runner's final exit share the position id, so include time/reason.
     return (_clean(t.get("id")), _clean(t.get("closed_at"), ""), _clean(t.get("reason"), ""),
             _clean(t.get("symbol"), ""))
+
+
+def format_copy_open(pos):
+    return (f"[run_paper1] opened | #{_clean(pos.get('id'))} {_clean(pos.get('symbol'))} | "
+            f"copy={_clean(pos.get('copy_source'))} | cost=${_num(pos.get('cost_usd')):.2f}")
+
+
+class CopyOpenTracker:
+    """Prints one line when a copy-traded paper position first appears."""
+
+    def __init__(self):
+        self.seen = set()
+        self.primed = False
+
+    def _opens(self, st):
+        return [p for p in (st.get("open_positions") or []) if isinstance(p, dict) and p.get("copy_source")]
+
+    def _key(self, p):
+        return (_clean(p.get("id")), _clean(p.get("opened_at"), ""), _clean(p.get("token_address"), ""))
+
+    def lines(self, st):
+        out = []
+        current = self._opens(st)
+        if not self.primed:
+            for p in current:
+                self.seen.add(self._key(p))
+            self.primed = True
+            return out
+        for p in current:
+            key = self._key(p)
+            if key not in self.seen:
+                self.seen.add(key)
+                out.append(format_copy_open(p))
+        return out
 
 
 class ClosedTradeTracker:
@@ -317,6 +353,7 @@ def main():
         slip = 0.01
     state_path = os.path.join(BASE_DIR, "state.json")
     closed_tracker = ClosedTradeTracker(startup_recent=3)
+    copy_open_tracker = CopyOpenTracker()
     startup_done = False
 
     last_status = 0.0
@@ -339,6 +376,8 @@ def main():
                     startup_done = True
                 else:
                     for line in closed_tracker.new_lines(st):
+                        print(line, flush=True)
+                    for line in copy_open_tracker.lines(st):
                         print(line, flush=True)
             except Exception as e:
                 print(f"[run_paper1] closed-trade log error: {type(e).__name__}: {e}", flush=True)
