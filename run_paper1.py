@@ -194,6 +194,136 @@ def format_copy_open(pos):
             f"copy={_clean(pos.get('copy_source'))} | cost=${_num(pos.get('cost_usd')):.2f}")
 
 
+def _money(v):
+    if v is None:
+        return "n/a"
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return "n/a"
+    if x >= 1_000_000:
+        return f"${x / 1_000_000:.2f}M"
+    if x >= 1_000:
+        return f"${x / 1_000:.1f}k"
+    return f"${x:.0f}"
+
+
+def _ratio(v):
+    if v is None:
+        return "n/a"
+    try:
+        return f"{float(v):.2f}"
+    except (TypeError, ValueError):
+        return "n/a"
+
+
+def _age_label(h):
+    if h is None:
+        return "n/a"
+    try:
+        h = float(h)
+    except (TypeError, ValueError):
+        return "n/a"
+    if h < 1:
+        return f"{h * 60:.0f}m"
+    if h < 48:
+        return f"{h:.1f}h"
+    return f"{h / 24:.1f}d"
+
+
+def _pct_label(v):
+    if v is None:
+        return "n/a"
+    try:
+        return f"{float(v):.1f}%"
+    except (TypeError, ValueError):
+        return "n/a"
+
+
+def format_opened_position(pos):
+    """Full entry snapshot line for a newly opened paper position."""
+    snap = pos.get("entry_snapshot") if isinstance(pos.get("entry_snapshot"), dict) else {}
+    age = snap.get("pool_age_hours")
+    if age is None:
+        age = snap.get("pair_age_hours")
+    dex = pos.get("dex") or snap.get("dex")
+    parts = [
+        f"[run_paper1] opened | #{_clean(pos.get('id'))} {_clean(pos.get('symbol'))}",
+        f"mint={_clean(pos.get('token_address'))}",
+        f"pair={_clean(pos.get('pair_address'))}",
+        f"dex={_clean(dex, 'n/a')}",
+        f"age={_age_label(age)}",
+        f"mc={_money(snap.get('market_cap'))}",
+        f"liq={_money(snap.get('liquidity_usd'))}",
+        f"v1h={_money(snap.get('volume_1h_usd'))}",
+        f"bs1h={_ratio(snap.get('buy_sell_ratio_1h'))}",
+        f"bs5m={_ratio(snap.get('buy_sell_ratio_5m'))}",
+        f"score={_ratio(snap.get('score'))}",
+        f"cost=${_num(pos.get('cost_usd')):.2f}",
+    ]
+    tags = []
+    if snap.get("steady_climber"):
+        tags.append("steady_climber")
+    elif snap.get("young_climber_setup"):
+        tags.append("young_climber_setup")
+    if snap.get("green_5m_ratio") is not None:
+        tags.append(f"green5m={_num(snap.get('green_5m_ratio')) * 100:.0f}%")
+    if snap.get("latest_5m_range_pct") is not None:
+        tags.append(f"last5m_range={_pct_label(snap.get('latest_5m_range_pct'))}")
+    if snap.get("candle_adj"):
+        tags.append(f"candle_adj={_num(snap.get('candle_adj')):+.0f}")
+    if pos.get("copy_source"):
+        tags.append(f"copy={_clean(pos.get('copy_source'))}")
+    line = " | ".join(parts)
+    if tags:
+        line += " | " + " ".join(tags)
+    return line
+
+
+class OpenPositionTracker:
+    """Prints one [run_paper1] opened line per newly opened position.
+
+    seed() records the positions already open (and already closed) at startup from state.json, so a
+    restart/deploy never re-prints old opens such as #7 HELP. If a position opens and fully closes
+    between two polls, it is still reported from closed_trades via its entry snapshot.
+    """
+
+    def __init__(self):
+        self.seen = set()
+        self.primed = False
+
+    @staticmethod
+    def _key(p):
+        return _clean(p.get("id"))
+
+    def seed(self, st):
+        for p in (st.get("open_positions") or []):
+            if isinstance(p, dict):
+                self.seen.add(self._key(p))
+        for t in (st.get("closed_trades") or []):
+            if isinstance(t, dict):
+                self.seen.add(self._key(t))
+        self.primed = True
+
+    def lines(self, st):
+        if not self.primed:
+            self.seed(st)
+            return []
+        out = []
+        for p in (st.get("open_positions") or []):
+            if isinstance(p, dict) and self._key(p) not in self.seen:
+                self.seen.add(self._key(p))
+                out.append(format_opened_position(p))
+        for t in (st.get("closed_trades") or []):
+            if isinstance(t, dict) and self._key(t) not in self.seen:
+                self.seen.add(self._key(t))
+                pseudo = dict(t)
+                if not isinstance(pseudo.get("entry_snapshot"), dict):
+                    pseudo["entry_snapshot"] = t.get("snapshot") if isinstance(t.get("snapshot"), dict) else {}
+                out.append(format_opened_position(pseudo))
+        return out
+
+
 class CopyOpenTracker:
     """Prints one line when a copy-traded paper position first appears."""
 
@@ -353,7 +483,7 @@ def main():
         slip = 0.01
     state_path = os.path.join(BASE_DIR, "state.json")
     closed_tracker = ClosedTradeTracker(startup_recent=3)
-    copy_open_tracker = CopyOpenTracker()
+    open_tracker = OpenPositionTracker()
     startup_done = False
 
     last_status = 0.0
@@ -373,11 +503,12 @@ def main():
                 if not startup_done:
                     for line in closed_tracker.startup_lines(st):
                         print(line, flush=True)
+                    open_tracker.seed(st)  # existing opens (e.g. #7 HELP) are never re-printed
                     startup_done = True
                 else:
-                    for line in closed_tracker.new_lines(st):
+                    for line in open_tracker.lines(st):
                         print(line, flush=True)
-                    for line in copy_open_tracker.lines(st):
+                    for line in closed_tracker.new_lines(st):
                         print(line, flush=True)
             except Exception as e:
                 print(f"[run_paper1] closed-trade log error: {type(e).__name__}: {e}", flush=True)

@@ -99,5 +99,27 @@
       "https://solana-rpc.publicnode.com",
       "https://api.mainnet-beta.solana.com"
     ]
+  },
+  "steady_climber_scoring": {
+    "enabled": true,
+    "fetch_ohlcv": true,
+    "ohlcv_limit": 15,
+    "recent_candles": 12,
+    "min_candles_for_metrics": 3,
+    "request_timeout_seconds": 5.0,
+    "max_ohlcv_fetches_per_scan": 12,
+    "young_min_age_hours": 0.5,
+    "young_max_age_hours": 6.0,
+    "young_max_market_cap_usd": 200000.0,
+    "min_volume_1h_to_liquidity": 5.0,
+    "steady_min_green_ratio": 0.75,
+    "steady_max_pullback_pct": 5.0,
+    "setup_bonus": 6.0,
+    "steady_candles_bonus": 9.0,
+    "late_age_hours": 12.0,
+    "late_age_penalty": 10.0,
+    "wide_candle_range_pct": 25.0,
+    "wide_candle_penalty": 12.0,
+    "reject_choppy_late_spike": true
   }
 }

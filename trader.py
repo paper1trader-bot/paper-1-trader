@@ -2000,6 +2000,220 @@ def build_scan_stats(cands: list, st_before: dict, st_after: dict, cfg: dict, op
         return {"error": f"{type(e).__name__}: {e}"}
 
 
+# --------------------------------------------------------------------------- steady young-climber scoring (ranking) + choppy late-spike guard (paper)
+# Learned from #7 HELP (1.3h old, ~$105k MC, $2.9M 1h volume, 11/11 green 5m candles) and #11 ARRAKEEN (4.6h)
+# vs the 12h+ stop-outs (GOAT, WLCCC, SKYNETCAT, 2027) bought into wide spike candles.
+# Bonuses/penalties only change the ranking score. The ONLY new rejection is choppy_late_spike:
+# pool older than late_age_hours AND latest 5m candle high-low range above wide_candle_range_pct.
+# 5m OHLCV is fetched from GeckoTerminal only for candidates that already pass every hard filter.
+# Any fetch error / timeout / rate limit => candle metrics unavailable, 0 candle adjustment, candidate kept.
+STEADY_CLIMBER_DEFAULTS = {
+    "enabled": True,
+    "fetch_ohlcv": True,
+    "ohlcv_limit": 15,
+    "recent_candles": 12,
+    "min_candles_for_metrics": 3,
+    "request_timeout_seconds": 5.0,
+    "max_ohlcv_fetches_per_scan": 12,
+    "young_min_age_hours": 0.5,
+    "young_max_age_hours": 6.0,
+    "young_max_market_cap_usd": 200000.0,
+    "min_volume_1h_to_liquidity": 5.0,
+    "steady_min_green_ratio": 0.75,
+    "steady_max_pullback_pct": 5.0,
+    "setup_bonus": 6.0,
+    "steady_candles_bonus": 9.0,
+    "late_age_hours": 12.0,
+    "late_age_penalty": 10.0,
+    "wide_candle_range_pct": 25.0,
+    "wide_candle_penalty": 12.0,
+    "reject_choppy_late_spike": True,
+}
+_CANDLE_METRIC_KEYS = ("green_5m_ratio", "max_5m_range_pct", "latest_5m_range_pct", "max_5m_pullback_pct",
+                       "candles_5m_count")
+
+
+def steady_climber_cfg(cfg: dict) -> dict:
+    s = dict(STEADY_CLIMBER_DEFAULTS)
+    s.update({k: v for k, v in (cfg.get("steady_climber_scoring") or {}).items() if k in STEADY_CLIMBER_DEFAULTS})
+    return s
+
+
+def fetch_gecko_5m_ohlcv(chain: str, pool, cfg: dict):
+    """Recent 5-minute OHLCV candles for one pool, oldest first: [(ts, o, h, l, c)]. None on any failure."""
+    net = GECKO_NETWORK.get(chain)
+    if not net or not pool:
+        return None
+    s = steady_climber_cfg(cfg)
+    timeout = max(1.0, fnum(s.get("request_timeout_seconds"), 5.0))
+    limit = max(3, int(fnum(s.get("ohlcv_limit"), 15)))
+    url = (f"https://api.geckoterminal.com/api/v2/networks/{net}/pools/"
+           f"{urllib.parse.quote(str(pool), safe='')}/ohlcv/minute?aggregate=5&limit={limit}&currency=usd")
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        rows = (((data or {}).get("data") or {}).get("attributes") or {}).get("ohlcv_list")
+        if not isinstance(rows, list):
+            return None
+        out = []
+        for r in rows:
+            if not isinstance(r, (list, tuple)) or len(r) < 5:
+                continue
+            try:
+                ts, o, h, l, c = (float(r[0]), float(r[1]), float(r[2]), float(r[3]), float(r[4]))
+            except (TypeError, ValueError):
+                continue
+            if not all(math.isfinite(x) for x in (ts, o, h, l, c)) or min(o, h, l, c) <= 0:
+                continue
+            out.append((ts, o, h, l, c))
+        out.sort(key=lambda x: x[0])
+        return out or None
+    except Exception:
+        return None
+
+
+def candle_metrics_5m(candles, recent: int = 12):
+    """Metrics over the last `recent` 5m candles (input oldest first)."""
+    if not candles:
+        return None
+    cs = list(candles)[-max(2, int(recent)):]
+    n = len(cs)
+    green = sum(1 for x in cs if x[4] >= x[1])
+    ranges = [(x[2] - x[3]) / x[3] * 100.0 for x in cs if x[3] > 0]
+    pullbacks = [0.0]
+    for prev, cur in zip(cs, cs[1:]):
+        if prev[4] > 0 and cur[4] < prev[4]:
+            pullbacks.append((prev[4] - cur[4]) / prev[4] * 100.0)
+    return {
+        "candles_5m_count": n,
+        "green_5m_ratio": round(green / n, 3) if n else None,
+        "max_5m_range_pct": round(max(ranges), 2) if ranges else None,
+        "latest_5m_range_pct": round(ranges[-1], 2) if ranges else None,
+        "max_5m_pullback_pct": round(max(pullbacks), 2),
+    }
+
+
+def evaluate_steady_climber(c: dict, cfg: dict, metrics) -> dict:
+    """Pure scoring: adjustments/flags for one candidate."""
+    s = steady_climber_cfg(cfg)
+    age = c.get("pool_age_hours")
+    if age is None:
+        age = candidate_pool_age_hours(c)[0]
+    mc = c.get("market_cap")
+    liq = fnum(c.get("liquidity_usd"))
+    vol1 = fnum(c.get("volume_1h_usd"))
+    turnover = vol1 / liq if liq > 0 else 0.0
+    try:
+        age = None if age is None else float(age)
+    except (TypeError, ValueError):
+        age = None
+    try:
+        mc = None if mc is None else float(mc)
+    except (TypeError, ValueError):
+        mc = None
+    setup = (age is not None and fnum(s["young_min_age_hours"]) <= age <= fnum(s["young_max_age_hours"])
+             and mc is not None and 0 < mc <= fnum(s["young_max_market_cap_usd"])
+             and turnover >= fnum(s["min_volume_1h_to_liquidity"]))
+    enough = bool(metrics) and int(metrics.get("candles_5m_count") or 0) >= int(fnum(s["min_candles_for_metrics"], 3))
+    green = metrics.get("green_5m_ratio") if enough else None
+    pull = metrics.get("max_5m_pullback_pct") if enough else None
+    latest_range = metrics.get("latest_5m_range_pct") if metrics else None
+    steady_candles = (green is not None and pull is not None
+                      and green + 1e-9 >= fnum(s["steady_min_green_ratio"])
+                      and pull <= fnum(s["steady_max_pullback_pct"]) + 1e-9)
+    late = age is not None and age > fnum(s["late_age_hours"])
+    wide = latest_range is not None and latest_range > fnum(s["wide_candle_range_pct"])
+    adj = 0.0
+    notes = []
+    if setup:
+        adj += fnum(s["setup_bonus"])
+        notes.append(f"young-climber setup +{fnum(s['setup_bonus']):g}")
+        if steady_candles:
+            adj += fnum(s["steady_candles_bonus"])
+            notes.append(f"steady 5m candles +{fnum(s['steady_candles_bonus']):g}")
+    if late:
+        adj -= fnum(s["late_age_penalty"])
+        notes.append(f"late pool >{fnum(s['late_age_hours']):g}h -{fnum(s['late_age_penalty']):g}")
+    if wide:
+        adj -= fnum(s["wide_candle_penalty"])
+        notes.append(f"wide 5m candle {latest_range:.1f}% -{fnum(s['wide_candle_penalty']):g}")
+    return {
+        "young_climber_setup": bool(setup),
+        "steady_candles": bool(steady_candles),
+        "steady_climber": bool(setup and steady_candles),
+        "late_pool": bool(late),
+        "wide_5m_candle": bool(wide),
+        "choppy_late_spike": bool(late and wide),
+        "candle_adj": round(adj, 2),
+        "candle_notes": notes,
+    }
+
+
+def apply_steady_climber_scoring(cands: list, cfg: dict, verbose=True, fetcher=None) -> dict:
+    """Apply steady-climber bonuses / late-spike penalties to candidates that pass the hard filters."""
+    summary = {"checked": 0, "fetched": 0, "unavailable": 0, "steady": 0, "rejected": 0}
+    s = steady_climber_cfg(cfg)
+    for c in cands:
+        for k in _CANDLE_METRIC_KEYS:
+            c.setdefault(k, None)
+        c["steady_climber"] = False
+        c["choppy_late_spike"] = False
+        c["candle_adj"] = 0.0
+    if not s.get("enabled", True) or not cands:
+        return summary
+    fetch = fetcher or fetch_gecko_5m_ohlcv
+    try:
+        targets = sorted([c for c in cands if c.get("qualifies")], key=lambda c: fnum(c.get("score")), reverse=True)
+        cap = max(0, int(fnum(s.get("max_ohlcv_fetches_per_scan"), 12)))
+        consecutive_fail = 0
+        for i, c in enumerate(targets):
+            summary["checked"] += 1
+            metrics = None
+            if s.get("fetch_ohlcv", True) and i < cap and consecutive_fail < 3 and c.get("pair_address"):
+                try:
+                    candles = fetch(record_chain(c), c.get("pair_address"), cfg)
+                except Exception:
+                    candles = None
+                if candles:
+                    summary["fetched"] += 1
+                    consecutive_fail = 0
+                    metrics = candle_metrics_5m(candles, int(fnum(s.get("recent_candles"), 12)))
+                else:
+                    summary["unavailable"] += 1
+                    consecutive_fail += 1
+            res = evaluate_steady_climber(c, cfg, metrics)
+            if metrics:
+                for k in _CANDLE_METRIC_KEYS:
+                    c[k] = metrics.get(k)
+            c["steady_climber"] = res["steady_climber"]
+            c["choppy_late_spike"] = res["choppy_late_spike"]
+            c["young_climber_setup"] = res["young_climber_setup"]
+            c["candle_adj"] = res["candle_adj"]
+            c["candle_notes"] = res["candle_notes"]
+            if res["candle_adj"]:
+                c["score"] = round(fnum(c.get("score")) + res["candle_adj"], 2)
+            if res["steady_climber"]:
+                summary["steady"] += 1
+            if res["choppy_late_spike"] and s.get("reject_choppy_late_spike", True) and c.get("qualifies"):
+                c["qualifies"] = False
+                c["failures"] = list(c.get("failures") or []) + ["choppy_late_spike"]
+                summary["rejected"] += 1
+                if verbose:
+                    print(f"  SKIPPED {chain_tag(record_chain(c))} {c.get('symbol')} (choppy_late_spike): pool "
+                          f"{fmt_age(c.get('pool_age_hours'))} old > {fnum(s['late_age_hours']):g}h and latest 5m candle range "
+                          f"{fnum(c.get('latest_5m_range_pct')):.1f}% > {fnum(s['wide_candle_range_pct']):g}%")
+        cands.sort(key=lambda c: (c["qualifies"], c["score"]), reverse=True)
+    except Exception as e:  # never break a scan
+        print(f"  [warn] steady-climber scoring skipped: {type(e).__name__}: {e}", file=sys.stderr)
+    if verbose and summary["checked"]:
+        print(f"Steady-climber scoring: {summary['checked']} passing candidate(s), 5m candles for {summary['fetched']} "
+              f"({summary['unavailable']} unavailable), {summary['steady']} steady climber(s), "
+              f"{summary['rejected']} rejected as choppy_late_spike")
+    return summary
+
+
+
 def scan_market(cfg: dict, verbose=True) -> list:
     _funnel_reset()
     chains = enabled_chains(cfg)
@@ -2008,6 +2222,7 @@ def scan_market(cfg: dict, verbose=True) -> list:
         out = out + scan_ethereum_market(cfg, verbose=verbose)
     out.sort(key=lambda c: (c["qualifies"], c["score"]), reverse=True)
     apply_signal_boosts(out, cfg, verbose=verbose)
+    apply_steady_climber_scoring(out, cfg, verbose=verbose)
     return out
 
 
@@ -2839,7 +3054,9 @@ def print_candidates(cands: list, top_n: int) -> None:
 # --------------------------------------------------------------------------- trading
 SNAPSHOT_KEYS = ("liquidity_usd", "volume_1h_usd", "volume_24h_usd", "price_change_1h_pct",
                  "price_change_24h_pct", "buy_sell_ratio_1h", "score", "pair_age_hours", "early_bonus",
-                 "price_change_5m_pct", "buy_sell_ratio_5m", "market_cap")
+                 "price_change_5m_pct", "buy_sell_ratio_5m", "market_cap", "dex", "pool_age_hours",
+                 "green_5m_ratio", "max_5m_range_pct", "latest_5m_range_pct", "max_5m_pullback_pct",
+                 "candles_5m_count", "steady_climber", "choppy_late_spike", "young_climber_setup", "candle_adj")
 
 
 def candidate_record(c: dict) -> dict:
@@ -3213,6 +3430,7 @@ def open_position(st: dict, c: dict, cfg: dict, size: float | None = None,
         "symbol": c["symbol"],
         "token_address": norm_addr(record_chain(c), c["token_address"]),
         "pair_address": norm_addr(record_chain(c), c["pair_address"]),
+        "dex": c.get("dex"),
         "url": c["url"] or dex_pair_url(record_chain(c), c["pair_address"]),
         "opened_at": now_iso(),
         "cost_usd": size,
@@ -3615,6 +3833,8 @@ def close_position(st: dict, pos: dict, price: float, reason: str, cfg: dict) ->
         "peak_price": pos["peak_price"],
         "conviction_tier": pos.get("conviction_tier"),
         "links": pos.get("links") or source_links(pos["token_address"], pos.get("url")),
+        "dex": pos.get("dex"),
+        "entry_snapshot": pos.get("entry_snapshot"),
     }
     st["cash_usd"] += proceeds
     st["open_positions"] = [p for p in st["open_positions"] if p["id"] != pos["id"]]
