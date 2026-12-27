@@ -266,8 +266,9 @@ def log_event(event: dict) -> None:
 # --------------------------------------------------------------------------- market data
 
 # --------------------------------------------------------------------------- multi-chain helpers
-CHAIN_TAGS = {"solana": "SOL", "ethereum": "ETH"}
-SUPPORTED_CHAINS = ("solana", "ethereum")
+CHAIN_TAGS = {"solana": "SOL", "ethereum": "ETH", "base": "BASE", "bsc": "BSC"}
+SUPPORTED_CHAINS = ("solana", "ethereum", "base", "bsc")
+EVM_CHAINS = ("ethereum", "base", "bsc")
 
 
 def enabled_chains(cfg: dict) -> list:
@@ -281,10 +282,16 @@ def record_chain(rec: dict | None) -> str:
     ch = (rec or {}).get("chain")
     if ch:
         ch = str(ch).lower()
-        return "ethereum" if ch == "eth" else ch
+        if ch == "eth":
+            return "ethereum"
+        if ch == "bnb":
+            return "bsc"
+        return ch
     url = (rec or {}).get("url") or ""
-    if isinstance(url, str) and "/ethereum/" in url:
-        return "ethereum"
+    if isinstance(url, str):
+        for c in EVM_CHAINS:
+            if f"/{c}/" in url:
+                return c
     tok = str((rec or {}).get("token_address") or "")
     if tok.startswith("0x") and len(tok) == 42:
         return "ethereum"
@@ -292,11 +299,11 @@ def record_chain(rec: dict | None) -> str:
 
 
 def norm_addr(chain: str, addr) -> str | None:
-    """Ethereum addresses are case-insensitive -> lowercase. Solana base58 is case-sensitive -> unchanged."""
+    """EVM addresses are case-insensitive -> lowercase. Solana base58 is case-sensitive -> unchanged."""
     if addr is None or addr == "":
         return None
     a = str(addr)
-    return a.lower() if chain == "ethereum" else a
+    return a.lower() if chain in EVM_CHAINS else a
 
 
 def chain_tag(chain: str) -> str:

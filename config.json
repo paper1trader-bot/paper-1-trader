@@ -1,19 +1,19 @@
 {
-  "starting_balance_usd": 400.0,
-  "position_size_usd": 15.0,
+  "starting_balance_usd": 400,
+  "position_size_usd": 15,
   "max_open_positions": 5,
   "min_liquidity_usd": 30000,
   "min_volume_24h_usd": 50000,
   "min_volume_1h_usd": 15000,
-  "min_price_change_1h_pct": 5.0,
-  "max_price_change_1h_pct": 120.0,
-  "max_price_change_24h_pct": 800.0,
+  "min_price_change_1h_pct": 5,
+  "max_price_change_1h_pct": 120,
+  "max_price_change_24h_pct": 800,
   "min_buy_sell_ratio_1h": 1.1,
-  "take_profit_pct": 25.0,
-  "stop_loss_pct": -7.0,
-  "trailing_stop_activation_pct": 12.0,
-  "trailing_stop_pct": 6.0,
-  "simulated_fee_slippage_pct": 1.0,
+  "take_profit_pct": 25,
+  "stop_loss_pct": -7,
+  "trailing_stop_activation_pct": 12,
+  "trailing_stop_pct": 6,
+  "simulated_fee_slippage_pct": 1,
   "excluded_symbols": [
     "SOL",
     "WSOL",
@@ -61,35 +61,189 @@
     }
   },
   "exits": {
-    "stagnant_min_hold_minutes": 30.0
+    "stagnant_min_hold_minutes": 30
   },
   "security_checks": {
     "rugcheck_reject_warn_risks": false
   },
   "partial_take_profit_enabled": true,
   "partial_take_profit_fraction": 0.5,
-  "runner_trailing_stop_pct": 12.0,
-  "runner_floor_pct": 0.0,
+  "runner_trailing_stop_pct": 12,
+  "runner_floor_pct": 0,
   "missing_quote_close_cycles": 36,
-  "missing_quote_close_minutes": 15.0,
-  "profit_floor_activation_pct": 15.0,
-  "profit_floor_pct": 5.0,
+  "missing_quote_close_minutes": 15,
+  "profit_floor_activation_pct": 15,
+  "profit_floor_pct": 5,
   "min_pool_age_minutes": 30,
   "max_pool_age_hours": 72,
   "copy_trading": {
     "enabled": true,
     "mode": "alongside",
+    "reserve_scanner_slots": 2,
+    "max_copy_positions": 3,
+    "max_pass_seconds": 12,
+    "solana_workers": 3,
+    "mirror_sells": true,
+    "min_liquidity_usd": 5000,
+    "max_txs_per_tick": 3,
+    "cooldown_minutes_per_token": 60,
     "wallets": [
       {
         "label": "@pointfarmcap",
         "chain": "solana",
         "address": "Beqv6dzTcjV2eodo8RRXCiCcnSYrS1vkQKhfqwHXqeit"
+      },
+      {
+        "label": "@frankdegods",
+        "chain": "solana",
+        "address": "498g1rVnFcnjBjpfw1xyqA1WvgQXUU8RWuELjxkjAayQ"
+      },
+      {
+        "label": "@leo",
+        "chain": "solana",
+        "address": "3qBVJLMAWXCbW3nhz99T99in82zZeUHkbDeSDJThbN4Z"
+      },
+      {
+        "label": "@DumbCrayonEater",
+        "chain": "solana",
+        "address": "5FGoPPj1nL8LCnfVnpTmreqQtqLuMXXAwuS1uahMrp8V"
+      },
+      {
+        "label": "@kv4rl",
+        "chain": "solana",
+        "address": "33qkCrKgTSittYJrbJK3vK8inJ3gWU4zVCiGdYQytTUj"
+      },
+      {
+        "label": "@change",
+        "chain": "solana",
+        "address": "J9WiAZKf8JnCkHFL8fLCCXdEgdoLjLRqU2EGsDjdqYga"
+      },
+      {
+        "label": "@bigbabba",
+        "chain": "solana",
+        "address": "mDR91ufq4S2uSHa9E2PYL7xg4LwcQXaQFP7YK864a1z"
+      },
+      {
+        "label": "@AvgJoesCrypto",
+        "chain": "solana",
+        "address": "H2QSGECp13sFLJgdTsDtayX3dk18Dm6sQMSQKcew7Xzk"
+      },
+      {
+        "label": "@cosby",
+        "chain": "solana",
+        "address": "HmLwYRdPE3QsSexagobJdjxcWFZgqrSXtsQUrRZLWqnB"
+      },
+      {
+        "label": "@397397",
+        "chain": "solana",
+        "address": "5dB6rj9CoXMLQCAymoC5UXCb1LtFjbM5rbut3MNuj9Q"
+      },
+      {
+        "label": "@kyle",
+        "chain": "solana",
+        "address": "EJ1izM56eBS5baVLk7Q4iaQvsgCPa3W5bZgc44wwHz8U"
+      },
+      {
+        "label": "@frankdegods",
+        "chain": "evm",
+        "address": "0x696d1265c8fc4f14797abebfae3c43ebfa9d8e28",
+        "chains": [
+          "base",
+          "bsc",
+          "ethereum"
+        ]
+      },
+      {
+        "label": "@leo",
+        "chain": "evm",
+        "address": "0x5b850e8a2dd74e0ff872a53c1b1b5d82b74a60c8",
+        "chains": [
+          "base",
+          "bsc",
+          "ethereum"
+        ]
+      },
+      {
+        "label": "@DumbCrayonEater",
+        "chain": "evm",
+        "address": "0x8f62a08537cede87d511aca6436274ab4ca080a3",
+        "chains": [
+          "base",
+          "bsc",
+          "ethereum"
+        ]
+      },
+      {
+        "label": "@kv4rl",
+        "chain": "evm",
+        "address": "0x1338a67b37aeaf796357d78501a0c3695c51c48e",
+        "chains": [
+          "base",
+          "bsc",
+          "ethereum"
+        ]
+      },
+      {
+        "label": "@change",
+        "chain": "evm",
+        "address": "0x92bff72e6c943a1348aedf15d68e758e811dec64",
+        "chains": [
+          "base",
+          "bsc",
+          "ethereum"
+        ]
+      },
+      {
+        "label": "@bigbabba",
+        "chain": "evm",
+        "address": "0x194db29f5bebacf3201abc9dbdda452116a3ff23",
+        "chains": [
+          "base",
+          "bsc",
+          "ethereum"
+        ]
+      },
+      {
+        "label": "@AvgJoesCrypto",
+        "chain": "evm",
+        "address": "0x06de9c48b1e639ed5c13ec8fbd4080a38e39f2d1",
+        "chains": [
+          "base",
+          "bsc",
+          "ethereum"
+        ]
+      },
+      {
+        "label": "@cosby",
+        "chain": "evm",
+        "address": "0xf1882812aacac1df9a58195dbbd2f97fe48f81f2",
+        "chains": [
+          "base",
+          "bsc",
+          "ethereum"
+        ]
+      },
+      {
+        "label": "@397397",
+        "chain": "evm",
+        "address": "0xcbaea88c17888e3c7b84117bd6ebbdbf4f95b810",
+        "chains": [
+          "base",
+          "bsc",
+          "ethereum"
+        ]
+      },
+      {
+        "label": "@kyle",
+        "chain": "evm",
+        "address": "0x39b337121494b10cffe3e581ab3281b2d62c5b08",
+        "chains": [
+          "base",
+          "bsc",
+          "ethereum"
+        ]
       }
     ],
-    "mirror_sells": true,
-    "min_liquidity_usd": 5000,
-    "max_txs_per_tick": 5,
-    "cooldown_minutes_per_token": 60,
     "ignore_mints": [
       "So11111111111111111111111111111111111111112",
       "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
@@ -98,7 +252,31 @@
     "rpc_urls": [
       "https://solana-rpc.publicnode.com",
       "https://api.mainnet-beta.solana.com"
-    ]
+    ],
+    "evm_chains": {
+      "base": {
+        "rpc_urls": [
+          "https://1rpc.io/base",
+          "https://base.drpc.org"
+        ],
+        "max_blocks_per_poll": 150
+      },
+      "bsc": {
+        "rpc_urls": [
+          "https://1rpc.io/bnb",
+          "https://bsc.drpc.org"
+        ],
+        "max_blocks_per_poll": 150
+      },
+      "ethereum": {
+        "rpc_urls": [
+          "https://rpc.flashbots.net",
+          "https://rpc.mevblocker.io",
+          "https://eth.drpc.org"
+        ],
+        "max_blocks_per_poll": 100
+      }
+    }
   },
   "steady_climber_scoring": {
     "enabled": true,
@@ -106,20 +284,20 @@
     "ohlcv_limit": 15,
     "recent_candles": 12,
     "min_candles_for_metrics": 3,
-    "request_timeout_seconds": 5.0,
+    "request_timeout_seconds": 5,
     "max_ohlcv_fetches_per_scan": 12,
     "young_min_age_hours": 0.5,
-    "young_max_age_hours": 6.0,
-    "young_max_market_cap_usd": 200000.0,
-    "min_volume_1h_to_liquidity": 5.0,
+    "young_max_age_hours": 6,
+    "young_max_market_cap_usd": 200000,
+    "min_volume_1h_to_liquidity": 5,
     "steady_min_green_ratio": 0.75,
-    "steady_max_pullback_pct": 5.0,
-    "setup_bonus": 6.0,
-    "steady_candles_bonus": 9.0,
-    "late_age_hours": 12.0,
-    "late_age_penalty": 10.0,
-    "wide_candle_range_pct": 25.0,
-    "wide_candle_penalty": 12.0,
+    "steady_max_pullback_pct": 5,
+    "setup_bonus": 6,
+    "steady_candles_bonus": 9,
+    "late_age_hours": 12,
+    "late_age_penalty": 10,
+    "wide_candle_range_pct": 25,
+    "wide_candle_penalty": 12,
     "reject_choppy_late_spike": true
   }
 }
