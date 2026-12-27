@@ -256,25 +256,30 @@
     "evm_chains": {
       "base": {
         "rpc_urls": [
-          "https://1rpc.io/base",
-          "https://base.drpc.org"
+          "https://base.gateway.tenderly.co",
+          "https://base.drpc.org",
+          "https://1rpc.io/base"
         ],
-        "max_blocks_per_poll": 150
+        "max_blocks_per_poll": 800,
+        "max_chunks_per_pass": 6
       },
       "bsc": {
         "rpc_urls": [
-          "https://1rpc.io/bnb",
-          "https://bsc.drpc.org"
+          "https://rpc-bsc.48.club",
+          "https://bnb.gateway.tenderly.co",
+          "https://bsc-mainnet.gateway.tatum.io"
         ],
-        "max_blocks_per_poll": 150
+        "max_blocks_per_poll": 200,
+        "max_chunks_per_pass": 6
       },
       "ethereum": {
         "rpc_urls": [
-          "https://rpc.flashbots.net",
           "https://rpc.mevblocker.io",
+          "https://rpc.flashbots.net",
           "https://eth.drpc.org"
         ],
-        "max_blocks_per_poll": 100
+        "max_blocks_per_poll": 100,
+        "max_chunks_per_pass": 4
       }
     }
   },

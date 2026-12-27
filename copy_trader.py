@@ -31,7 +31,7 @@ BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Ge
 
 DEFAULT_EVM_CHAINS = {
     "base": {
-        "rpc_urls": ["https://1rpc.io/base", "https://base.drpc.org"],
+        "rpc_urls": ["https://base.gateway.tenderly.co", "https://base.drpc.org", "https://1rpc.io/base"],
         "ignore_tokens": [
             "0x4200000000000000000000000000000000000006",  # WETH
             "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",  # USDC
@@ -40,10 +40,11 @@ DEFAULT_EVM_CHAINS = {
             "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2",  # USDT
             "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf",  # cbBTC
         ],
-        "max_blocks_per_poll": 150,
+        "max_blocks_per_poll": 800,
+        "max_chunks_per_pass": 6,
     },
     "bsc": {
-        "rpc_urls": ["https://1rpc.io/bnb", "https://bsc.drpc.org"],
+        "rpc_urls": ["https://rpc-bsc.48.club", "https://bnb.gateway.tenderly.co", "https://bsc-mainnet.gateway.tatum.io"],
         "ignore_tokens": [
             "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",  # WBNB
             "0x55d398326f99059ff775485246999027b3197955",  # USDT
@@ -52,7 +53,8 @@ DEFAULT_EVM_CHAINS = {
             "0xc5f0f7b66764f6ec8c8dff7ba683102295e16409",  # FDUSD
             "0x8d0d000ee44948fc98c9b98a4fa4921476f08b0d",  # USD1
         ],
-        "max_blocks_per_poll": 150,
+        "max_blocks_per_poll": 200,
+        "max_chunks_per_pass": 6,
     },
     "ethereum": {
         "rpc_urls": ["https://rpc.flashbots.net", "https://rpc.mevblocker.io", "https://eth.drpc.org"],
@@ -64,6 +66,7 @@ DEFAULT_EVM_CHAINS = {
             "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599",  # WBTC
         ],
         "max_blocks_per_poll": 100,
+        "max_chunks_per_pass": 4,
     },
 }
 
@@ -440,8 +443,46 @@ def _parse_hex_int(val) -> int:
         return 0
 
 
+def _fetch_evm_transfer_logs(cfg, chain, from_block, to_block, topics_addrs, deadline):
+    """Fetch incoming and outgoing ERC-20 Transfer logs for the watched wallets.
+
+    If every provider rejects the range, split the window and retry so a smaller
+    supported range can still cover the same blocks. Never returns a partial window.
+    """
+    span = to_block - from_block + 1
+    try:
+        in_logs = evm_rpc_call(cfg, chain, "eth_getLogs", [{
+            "fromBlock": hex(from_block),
+            "toBlock": hex(to_block),
+            "topics": [ERC20_TRANSFER_TOPIC, None, topics_addrs],
+        }], timeout=5.5) or []
+        out_logs = evm_rpc_call(cfg, chain, "eth_getLogs", [{
+            "fromBlock": hex(from_block),
+            "toBlock": hex(to_block),
+            "topics": [ERC20_TRANSFER_TOPIC, topics_addrs, None],
+        }], timeout=5.5) or []
+        if not isinstance(in_logs, list):
+            in_logs = []
+        if not isinstance(out_logs, list):
+            out_logs = []
+        return in_logs, out_logs
+    except Exception:
+        if span <= 25 or time.monotonic() >= deadline:
+            raise
+        mid = from_block + (span // 2) - 1
+        left_in, left_out = _fetch_evm_transfer_logs(cfg, chain, from_block, mid, topics_addrs, deadline)
+        right_in, right_out = _fetch_evm_transfer_logs(cfg, chain, mid + 1, to_block, topics_addrs, deadline)
+        return left_in + right_in, left_out + right_out
+
+
 def _collect_evm_chain_events(cfg, chain: str, wallets_map: dict, slot: dict, deadline: float):
-    """Poll all configured EVM wallets on one chain using batched eth_getLogs."""
+    """Poll configured EVM wallets on one chain, walking forward in chunks until the head.
+
+    The cursor only advances across blocks whose logs were fetched successfully.
+    Unread blocks are never skipped, so a fast chain cannot fall behind and drop trades
+    under normal conditions. A per-pass chunk cap and the shared deadline keep the
+    scanner tick bounded; any remainder is continued on the next pass.
+    """
     ccfg = evm_chain_cfg(cfg, chain)
     head = _parse_hex_int(evm_rpc_call(cfg, chain, "eth_blockNumber", [], timeout=4.5))
     if head <= 0:
@@ -453,102 +494,128 @@ def _collect_evm_chain_events(cfg, chain: str, wallets_map: dict, slot: dict, de
         return {"kind": "evm_seed", "chain": chain, "last_block": head, "wallet_count": len(wallets_map)}
 
     if head <= last_block:
-        return {"kind": "evm_events", "chain": chain, "cursor_before": last_block, "advanced_to": last_block, "events": []}
+        return {
+            "kind": "evm_events",
+            "chain": chain,
+            "cursor_before": last_block,
+            "advanced_to": last_block,
+            "head": head,
+            "events": [],
+            "chunks": 0,
+        }
 
-    max_blocks = int(ccfg.get("max_blocks_per_poll") or 200)
-    from_block = last_block + 1
-    # Never backfill stale gaps after a long downtime
-    if head - from_block > max_blocks * 3:
-        from_block = max(1, head - max_blocks + 1)
-    to_block = min(head, from_block + max_blocks - 1)
+    chunk = int(ccfg.get("max_blocks_per_poll") or 200)
+    if chunk < 1:
+        chunk = 200
+    max_chunks = int(ccfg.get("max_chunks_per_pass") or 6)
+    if max_chunks < 1:
+        max_chunks = 6
 
     topics_addrs = [_pad_topic_addr(a) for a in wallets_map.keys()]
-    in_logs = evm_rpc_call(cfg, chain, "eth_getLogs", [{
-        "fromBlock": hex(from_block),
-        "toBlock": hex(to_block),
-        "topics": [ERC20_TRANSFER_TOPIC, None, topics_addrs],
-    }], timeout=5.5) or []
-    out_logs = evm_rpc_call(cfg, chain, "eth_getLogs", [{
-        "fromBlock": hex(from_block),
-        "toBlock": hex(to_block),
-        "topics": [ERC20_TRANSFER_TOPIC, topics_addrs, None],
-    }], timeout=5.5) or []
-
-    # Group net ERC-20 flows by (txHash, wallet)
-    by_tx_wallet: dict = {}
-    wallet_sent_txs: set = set()
-    for lg in in_logs:
-        topics = lg.get("topics") or []
-        if len(topics) < 3:
-            continue
-        w = _unpad_topic_addr(topics[2])
-        if w not in wallets_map:
-            continue
-        tok = str(lg.get("address") or "").lower()
-        txh = str(lg.get("transactionHash") or "").lower()
-        amt = _parse_hex_int(lg.get("data"))
-        if not tok or not txh or amt <= 0:
-            continue
-        blk = _parse_hex_int(lg.get("blockNumber"))
-        rec = by_tx_wallet.setdefault((txh, w), {"block": blk, "in": {}, "out": {}})
-        rec["in"][tok] = rec["in"].get(tok, 0) + amt
-
-    for lg in out_logs:
-        topics = lg.get("topics") or []
-        if len(topics) < 3:
-            continue
-        w = _unpad_topic_addr(topics[1])
-        if w not in wallets_map:
-            continue
-        tok = str(lg.get("address") or "").lower()
-        txh = str(lg.get("transactionHash") or "").lower()
-        amt = _parse_hex_int(lg.get("data"))
-        if not tok or not txh or amt <= 0:
-            continue
-        blk = _parse_hex_int(lg.get("blockNumber"))
-        wallet_sent_txs.add((txh, w))
-        rec = by_tx_wallet.setdefault((txh, w), {"block": blk, "in": {}, "out": {}})
-        rec["out"][tok] = rec["out"].get(tok, 0) + amt
-
     ignore = ccfg.get("ignore_tokens") or set()
     events = []
+    advanced_to = last_block
+    cursor = last_block + 1
+    chunks_done = 0
     tx_checks = 0
-    for (txh, w), rec in sorted(by_tx_wallet.items(), key=lambda kv: kv[1]["block"]):
-        label = wallets_map[w]
-        in_map, out_map = rec["in"], rec["out"]
-        signals = []
-        for tok in set(in_map) | set(out_map):
-            if tok in ignore:
-                continue
-            inc = in_map.get(tok, 0)
-            outc = out_map.get(tok, 0)
-            if inc > outc:
-                # Anti-airdrop spam guard: require wallet spent an ERC-20 in the same tx
-                # OR verify tx.from == wallet / native value > 0.
-                verified_swap = (txh, w) in wallet_sent_txs
-                if not verified_swap and tx_checks < 4 and time.monotonic() < deadline:
-                    tx_checks += 1
-                    try:
-                        tx_obj = evm_rpc_call(cfg, chain, "eth_getTransactionByHash", [txh], timeout=4.0) or {}
-                        tx_from = str(tx_obj.get("from") or "").lower()
-                        tx_val = _parse_hex_int(tx_obj.get("value"))
-                        if tx_from == w or tx_val > 0:
-                            verified_swap = True
-                    except Exception:
-                        verified_swap = False
-                if verified_swap:
-                    signals.append({"mint": tok, "side": "BUY", "delta": float(inc - outc)})
-            elif outc > inc:
-                signals.append({"mint": tok, "side": "SELL", "delta": -float(outc - inc)})
-        if signals:
-            events.append({"sig": txh, "label": label, "address": w, "signals": signals})
 
+    while cursor <= head and chunks_done < max_chunks:
+        if time.monotonic() >= deadline:
+            break
+        to_block = min(head, cursor + chunk - 1)
+        try:
+            in_logs, out_logs = _fetch_evm_transfer_logs(
+                cfg, chain, cursor, to_block, topics_addrs, deadline
+            )
+        except Exception as e:
+            print(
+                f"  [copy_trade] evm:{chain} log fetch failed {cursor}-{to_block}: "
+                f"{type(e).__name__}: {e}",
+                flush=True,
+            )
+            break
+
+        by_tx_wallet = {}
+        wallet_sent_txs = set()
+        for lg in in_logs:
+            topics = lg.get("topics") or []
+            if len(topics) < 3:
+                continue
+            w = _unpad_topic_addr(topics[2])
+            if w not in wallets_map:
+                continue
+            tok = str(lg.get("address") or "").lower()
+            txh = str(lg.get("transactionHash") or "").lower()
+            amt = _parse_hex_int(lg.get("data"))
+            if not tok or not txh or amt <= 0:
+                continue
+            blk = _parse_hex_int(lg.get("blockNumber"))
+            rec = by_tx_wallet.setdefault((txh, w), {"block": blk, "in": {}, "out": {}})
+            rec["in"][tok] = rec["in"].get(tok, 0) + amt
+
+        for lg in out_logs:
+            topics = lg.get("topics") or []
+            if len(topics) < 3:
+                continue
+            w = _unpad_topic_addr(topics[1])
+            if w not in wallets_map:
+                continue
+            tok = str(lg.get("address") or "").lower()
+            txh = str(lg.get("transactionHash") or "").lower()
+            amt = _parse_hex_int(lg.get("data"))
+            if not tok or not txh or amt <= 0:
+                continue
+            blk = _parse_hex_int(lg.get("blockNumber"))
+            wallet_sent_txs.add((txh, w))
+            rec = by_tx_wallet.setdefault((txh, w), {"block": blk, "in": {}, "out": {}})
+            rec["out"][tok] = rec["out"].get(tok, 0) + amt
+
+        for (txh, w), rec in sorted(by_tx_wallet.items(), key=lambda kv: kv[1]["block"]):
+            label = wallets_map[w]
+            in_map, out_map = rec["in"], rec["out"]
+            signals = []
+            for tok in set(in_map) | set(out_map):
+                if tok in ignore:
+                    continue
+                inc = in_map.get(tok, 0)
+                outc = out_map.get(tok, 0)
+                if inc > outc:
+                    verified_swap = (txh, w) in wallet_sent_txs
+                    if not verified_swap and tx_checks < 4 and time.monotonic() < deadline:
+                        tx_checks += 1
+                        try:
+                            tx_obj = evm_rpc_call(cfg, chain, "eth_getTransactionByHash", [txh], timeout=4.0) or {}
+                            tx_from = str(tx_obj.get("from") or "").lower()
+                            tx_val = _parse_hex_int(tx_obj.get("value"))
+                            if tx_from == w or tx_val > 0:
+                                verified_swap = True
+                        except Exception:
+                            verified_swap = False
+                    if verified_swap:
+                        signals.append({"mint": tok, "side": "BUY", "delta": float(inc - outc)})
+                elif outc > inc:
+                    signals.append({"mint": tok, "side": "SELL", "delta": -float(outc - inc)})
+            if signals:
+                events.append({"sig": txh, "label": label, "address": w, "signals": signals})
+
+        advanced_to = to_block
+        cursor = to_block + 1
+        chunks_done += 1
+
+    lag = max(0, head - advanced_to)
+    print(
+        f"  [copy_trade] evm:{chain} cursor {last_block}->{advanced_to} head={head} "
+        f"lag={lag} chunks={chunks_done}",
+        flush=True,
+    )
     return {
         "kind": "evm_events",
         "chain": chain,
         "cursor_before": last_block,
-        "advanced_to": to_block,
+        "advanced_to": advanced_to,
+        "head": head,
         "events": events,
+        "chunks": chunks_done,
     }
 
 
@@ -779,21 +846,22 @@ def run_copy_trading(trader, cfg: dict) -> None:
                     except Exception as e:
                         print(f"  [copy_trade] {w['label']} [solana] rpc error: {type(e).__name__}: {e}", flush=True)
 
-        # 2. Poll EVM chains (1 chain per tick in round-robin to stay fast & avoid RPC 429s)
+        # 2. Poll every EVM chain on every pass so fast chains (Base ~0.2s, BSC ~0.45s)
+        # are checked about once per scanner tick instead of once per ~105s.
         evm_chains = sorted(evm_by_chain.keys())
         next_evm_idx = None
         if evm_chains and time.monotonic() < deadline:
-            meta = snap.get("__meta__") or {}
-            idx = int(meta.get("evm_chain_idx") or 0) % len(evm_chains)
-            # On initial run, seed unseeded EVM chains quickly (one per tick or all if within budget)
-            unseeded = [ch for ch in evm_chains if not ((snap.get(f"evm:{ch}") or {}).get("seeded_at") or (snap.get(f"evm:{ch}") or {}).get("last_block"))]
-            target_chain = unseeded[0] if unseeded else evm_chains[idx]
-            next_evm_idx = (idx + 1) % len(evm_chains)
-            try:
-                slot = snap.get(f"evm:{target_chain}") or {}
-                plans.append(_collect_evm_chain_events(cfg, target_chain, evm_by_chain[target_chain], slot, deadline))
-            except Exception as e:
-                print(f"  [copy_trade] evm:{target_chain} rpc error: {type(e).__name__}: {e}", flush=True)
+            with ThreadPoolExecutor(max_workers=min(3, len(evm_chains))) as ex:
+                futs = {}
+                for ch in evm_chains:
+                    slot = snap.get(f"evm:{ch}") or {}
+                    futs[ex.submit(_collect_evm_chain_events, cfg, ch, evm_by_chain[ch], slot, deadline)] = ch
+                for fut in as_completed(futs):
+                    ch = futs[fut]
+                    try:
+                        plans.append(fut.result())
+                    except Exception as e:
+                        print(f"  [copy_trade] evm:{ch} rpc error: {type(e).__name__}: {e}", flush=True)
 
         # 3. Batch-fetch DexScreener quotes only for tokens with actual BUY/SELL signals
         quotes = {}
