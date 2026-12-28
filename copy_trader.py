@@ -673,6 +673,10 @@ def _apply_signals(trader, st, cfg, chain: str, label: str, recent: dict, global
     for rec in buys:
         tok = trader.norm_addr(chain, rec["mint"])
         ev_label = rec["label"]
+        if hasattr(trader, "is_blocked_buy_token") and trader.is_blocked_buy_token(chain, tok, cfg):
+            # Buy-only block: sells above are still mirrored for any position already open.
+            print(f"  [copy_trade] skip BUY {ev_label} [{chain}] {tok[:10]} blocked token (no new buys of PUMP)", flush=True)
+            continue
         gkey = f"{chain}:{tok}"
         open_keys = {trader.pos_key(p) for p in st["open_positions"]}
         if (chain, tok) in open_keys:

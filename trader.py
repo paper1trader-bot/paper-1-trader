@@ -551,6 +551,37 @@ def excluded_mint_set(cfg: dict) -> set:
     return set(cfg.get("excluded_mints") or [])
 
 
+# Tokens Paper 1 must never BUY again (scanner entries and copy-trade buys). Matched by exact address only,
+# never by symbol, so other coins named PUMP and pump.fun launches (mints ending in "pump") are unaffected.
+# Buy-only on purpose: exits (stop/trailing/time/low-volume) and mirrored copy sells of an already-open
+# position still run normally. Do NOT put these in copy_trading.ignore_mints: that list drops sells too.
+DEFAULT_BLOCKED_BUY_TOKENS = [
+    "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn",  # PUMP (Pump.fun token), Solana; CoinGecko lists it on Solana only
+]
+
+
+def blocked_buy_token_set(cfg: dict) -> set:
+    raw = cfg.get("blocked_buy_tokens")
+    items = DEFAULT_BLOCKED_BUY_TOKENS if raw is None else list(DEFAULT_BLOCKED_BUY_TOKENS) + list(raw or [])
+    out = set()
+    for a in items:
+        if isinstance(a, dict):
+            a = a.get("address")
+        a = str(a or "").strip()
+        if a:
+            out.add(a.lower() if a.startswith("0x") else a)
+    return out
+
+
+def is_blocked_buy_token(chain: str, addr, cfg: dict) -> bool:
+    if not addr:
+        return False
+    a = str(addr)
+    if chain in EVM_CHAINS or a.startswith("0x"):
+        a = a.lower()
+    return a in blocked_buy_token_set(cfg)
+
+
 def geckoterminal_pool_tokens(data, quote_majors: set | None = None) -> list:
     """Token mints represented by a GeckoTerminal pools response.
 
@@ -972,10 +1003,14 @@ def is_excluded(c: dict, cfg: dict) -> bool:
             return True
         if c.get("token_address") and str(c.get("token_address")).lower() in ethereum_excluded_addresses(cfg):
             return True
+        if is_blocked_buy_token("ethereum", c.get("token_address"), cfg):
+            return True
         return (not math.isfinite(c["price_usd"])) or c["price_usd"] <= 0
     if sym in {str(x).upper().lstrip("$") for x in cfg["excluded_symbols"]}:
         return True
     if c.get("token_address") and c.get("token_address") in excluded_mint_set(cfg):
+        return True
+    if is_blocked_buy_token(record_chain(c), c.get("token_address"), cfg):
         return True
     return (not math.isfinite(c["price_usd"])) or c["price_usd"] <= 0
 

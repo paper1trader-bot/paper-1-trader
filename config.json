@@ -304,5 +304,8 @@
     "wide_candle_range_pct": 25,
     "wide_candle_penalty": 12,
     "reject_choppy_late_spike": true
-  }
+  },
+  "blocked_buy_tokens": [
+    "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn"
+  ]
 }
