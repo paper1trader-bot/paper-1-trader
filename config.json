@@ -1,7 +1,7 @@
 {
   "starting_balance_usd": 400,
   "position_size_usd": 15,
-  "max_open_positions": 5,
+  "max_open_positions": 10,
   "min_liquidity_usd": 30000,
   "min_volume_24h_usd": 50000,
   "min_volume_1h_usd": 15000,
@@ -79,8 +79,8 @@
   "copy_trading": {
     "enabled": true,
     "mode": "alongside",
-    "reserve_scanner_slots": 2,
-    "max_copy_positions": 3,
+    "reserve_scanner_slots": 4,
+    "max_copy_positions": 6,
     "max_pass_seconds": 12,
     "solana_workers": 3,
     "mirror_sells": true,
